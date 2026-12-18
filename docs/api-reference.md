@@ -93,7 +93,7 @@ Create a new family (group) for your API requests.
 
 **Syntax:**
 ```
-group create <n> [description]
+group create <name> [description]
 ```
 
 **Example:**
@@ -167,7 +167,7 @@ Save that perfect API request to use again and again (like taking a million baby
 
 **Syntax:**
 ```
-api save <group_id|group_name> <n>
+api save <group_id|group_name> <name>
 ```
 
 **Example:**
@@ -176,10 +176,10 @@ api save UserAPI GetUserProfile
 ```
 
 **Interactive Prompts:**
-- HTTP Method (GET, POST, PUT, DELETE)
+- HTTP Method (GET, POST, PUT, PATCH, DELETE)
 - URL (where to find your data)
 - Headers (optional fancy stuff)
-- Request body (for POST/PUT)
+- Request body (for POST/PUT/PATCH)
 - Description (so you remember what this does later)
 
 ### List API Requests
@@ -286,25 +286,83 @@ exit
 
 ![Exit](https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExbG1jNTFhbjlnYm5najg5dWk1ZW1uZWpydTk1MGh1bHJraDNhNzNzbCZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/l2SpZtF9J1hNOmoFO/giphy.gif)
 
-## JSON Editor Commands
+## cURL Command
 
-The magical JSON editor that makes editing JSON as fun as playing with blocks!
+```
+curl [options] <url>
+```
 
-| Command      | What It Does                                         | Baby Equivalent                                |
-|--------------|------------------------------------------------------|------------------------------------------------|
-| `:h`         | Shows help (because we all need help sometimes)      | Like asking "how does this toy work?"          |
-| `:p`         | Previews current JSON                                | Peek-a-boo with your data                      |
-| `:l`         | Lists lines with numbers                             | Counting your toys                             |
-| `:e <line>`  | Edits a specific line                                | Fixing that one block in your tower            |
-| `:d <line>`  | Deletes a line                                       | Throwing a toy out of the crib                 |
-| `:i <line>`  | Inserts at a line                                    | Sneaking a new toy into the toybox             |
-| `:c`         | Clears all content                                   | Knocking everything off the table              |
-| `:f`         | Formats JSON beautifully                             | Organizing all the toys by color               |
-| `:s`         | Saves and exits                                      | "I'm done playing now"                         |
-| `:q`         | Quits without saving                                 | Tantrum and abandon everything                 |
-| `:paste`     | Enters paste mode for multiple lines                 | Getting help from a grown-up                   |
+Supported: `-X`, `-H`, `-d`/`--data`, `--data-raw`, `--data-binary`, `--data-urlencode`,
+`--json`, `-u`, `-A`, `-e`, `-b` (cookie string), `-G`, `-I`, `-L`, `-o` (save the body). The flags `-s -S -i -v`
+are accepted and have no effect. Any other option is rejected. Redirects are followed
+only with `-L`, and `Authorization`/`Cookie` are dropped when a redirect changes origin.
 
-![JSON Editor](https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExNTEzZjI0bWd6c2FyOXk1aTk3ZWRmZWJhaWQ2Y2thcWs5NWlzazRpbyZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/QPQ3xlJhqR1BXl89RG/giphy.gif)
+```
+curl -X PATCH -H "X-Trace: 1" --json '{"name":"new"}' api.example.com/users/1
+```
+
+## JSON Commands
+
+```
+json format <json>
+json compact <json>
+json validate <json>
+json edit <json>
+```
+
+## Settings
+
+```
+set timeout <seconds>
+set headers <Name:value,Other:value>
+set headers none
+```
+
+## JSON Editor
+
+Typing `json` at a body prompt (or using `json edit`) opens `$VISUAL`, `$EDITOR`,
+or otherwise `vi` (Notepad on Windows). Save and quit the editor to continue.
+
+## Editing, Testing and Sharing
+
+```
+api edit <id>                        empty answers keep the current value
+api expect <id> status <code>
+api expect <id> contains <text>
+api expect <id> clear
+test <group>
+run <id> [-o <file>]
+export <group> <file>                will not overwrite
+import <file> [group]                Postman Collection v2.x
+```
+
+Import flattens folders into names such as `folder / request`. Bearer and basic
+authorization become headers. Other authorization types, form-data and file
+bodies, collection variables and scripts are not imported; you are warned about
+the first three.
+
+## Variables and Environments
+
+```
+env [list | use <name>]
+var [list | set <name> <value> | unset <name>]
+```
+
+`{{name}}` in a URL, header or body is replaced when the request is sent, using
+the active environment (`default` until you change it). An unset variable is an
+error. Saved requests keep the placeholders. Variables are stored unencrypted in
+`~/curlbaby.db`; names containing `token`, `key`, `secret`, `password` or `auth`
+are masked in `var list`.
+
+## One-Shot Mode
+
+```
+./curlbaby.sh <command> [arguments...]
+```
+
+Response bodies go to standard output, everything else to standard error. Exit
+code `1` means an error or an HTTP status of 400 or above. Quote `{{name}}`
+placeholders for your shell.
 
 ## Conclusion
 

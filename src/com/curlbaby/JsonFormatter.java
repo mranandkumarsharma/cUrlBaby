@@ -1,99 +1,47 @@
 package com.curlbaby;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.ObjectWriter;
-import java.io.*;
-import java.util.Scanner;
+import com.fasterxml.jackson.databind.cfg.JsonNodeFeature;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 
-public class JsonFormatter {
+class JsonFormatter {
 
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
-    private static final ObjectWriter PRETTY_PRINTER = OBJECT_MAPPER.writerWithDefaultPrettyPrinter();
-    private static final ObjectWriter COMPACT_WRITER = OBJECT_MAPPER.writer();
+    // Keep numbers exactly as written and reject text after the first value.
+    private static final ObjectMapper MAPPER = JsonMapper.builder()
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
+            .build();
 
-    public String formatJson(String json) {
+    private static JsonNode parse(String json) {
         try {
-            Object jsonObj = OBJECT_MAPPER.readValue(json, Object.class);
-            return PRETTY_PRINTER.writeValueAsString(jsonObj);
-        } catch (Exception e) {
-            return "Invalid JSON: " + e.getMessage();
+            JsonNode node = MAPPER.readTree(json);
+            if (node == null || node.isMissingNode()) {
+                throw new IllegalArgumentException("Invalid JSON: empty input");
+            }
+            return node;
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("Invalid JSON: " + e.getOriginalMessage());
         }
     }
 
-    public String compactJson(String json) {
-        try {
-            Object jsonObj = OBJECT_MAPPER.readValue(json, Object.class);
-            return COMPACT_WRITER.writeValueAsString(jsonObj);
-        } catch (Exception e) {
-            return "Invalid JSON: " + e.getMessage();
-        }
+    String formatJson(String json) {
+        return parse(json).toPrettyString();
     }
 
-    public boolean isValidJson(String json) {
+    String compactJson(String json) {
+        return parse(json).toString();
+    }
+
+    boolean isValidJson(String json) {
         try {
-            OBJECT_MAPPER.readTree(json);
+            parse(json);
             return true;
-        } catch (Exception e) {
+        } catch (IllegalArgumentException e) {
             return false;
-        }
-    }
-
-    /**
-     * Opens JSON in external editor for interactive editing
-     */
-    public String editJsonInteractively(String json) {
-        try {
-            String formattedJson = formatJson(json);
-
-            File tempFile = File.createTempFile("curlbaby_json_", ".json");
-            tempFile.deleteOnExit();
-
-            try (FileWriter writer = new FileWriter(tempFile)) {
-                writer.write(formattedJson);
-            }
-
-            String os = System.getProperty("os.name").toLowerCase();
-            ProcessBuilder pb;
-
-            if (os.contains("win")) {
-                // Try VS Code first, then Notepad++, then Notepad
-                try {
-                    pb = new ProcessBuilder("code", "-w", tempFile.getAbsolutePath());
-                    pb.start().waitFor();
-                } catch (Exception e1) {
-                    try {
-                        pb = new ProcessBuilder("notepad++.exe", tempFile.getAbsolutePath());
-                        pb.start().waitFor();
-                    } catch (Exception e2) {
-                        pb = new ProcessBuilder("notepad.exe", tempFile.getAbsolutePath());
-                        pb.start().waitFor();
-                    }
-                }
-            } else {
-                // Linux/Mac - try vim, then nano
-                try {
-                    pb = new ProcessBuilder("vim", tempFile.getAbsolutePath());
-                    pb.start().waitFor();
-                } catch (Exception e) {
-                    pb = new ProcessBuilder("nano", tempFile.getAbsolutePath());
-                    pb.start().waitFor();
-                }
-            }
-
-            StringBuilder content = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(new FileReader(tempFile))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    content.append(line).append("\n");
-                }
-            }
-
-            String editedJson = content.toString().trim();
-            return isValidJson(editedJson) ? editedJson : json;
-
-        } catch (Exception e) {
-            System.err.println("Error opening editor: " + e.getMessage());
-            return json;
         }
     }
 }

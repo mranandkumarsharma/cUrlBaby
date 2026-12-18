@@ -1,0 +1,21 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: ./test.sh
+      # bin/ is newer than the sources, so the launcher starts without compiling.
+      - run: zip -qr "cUrlBaby-$GITHUB_REF_NAME.zip" bin lib src docs curlbaby.sh curlbaby.bat build.sh build.bat README.md
+      - run: gh release create "$GITHUB_REF_NAME" cUrlBaby-*.zip --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

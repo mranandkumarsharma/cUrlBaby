@@ -1,535 +1,444 @@
 package com.curlbaby;
 
-import com.curlbaby.HttpRequestHandler.Request;
-import java.util.HashMap;
+import com.curlbaby.ApiCollectionManager.Group;
+import com.curlbaby.ApiCollectionManager.SavedRequest;
+import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Scanner;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
-public class ApiCollectionCommands {
+/** The {@code group}, {@code api} and {@code run} commands. */
+class ApiCollectionCommands {
 
-    private final ApiCollectionManager collectionManager;
-    private final UIManager uiManager;
-    private final Scanner scanner;
-    private final HttpRequestHandler requestHandler;
-    private final JsonFormatter jsonFormatter;
+    private final ApiCollectionManager collections;
+    private final Console console;
+    private final UIManager ui;
+    private final HttpRequestHandler http;
+    private final SimpleJsonEditor editor;
 
-    public ApiCollectionCommands(ApiCollectionManager collectionManager, UIManager uiManager,
-            HttpRequestHandler requestHandler) {
-        this.collectionManager = collectionManager;
-        this.uiManager = uiManager;
-        this.scanner = new Scanner(System.in);
-        this.requestHandler = requestHandler;
-        this.jsonFormatter = new JsonFormatter();
+    private final Variables variables;
+
+    ApiCollectionCommands(ApiCollectionManager collections, Console console, UIManager ui,
+            HttpRequestHandler http, Variables variables) {
+        this.variables = variables;
+        this.collections = collections;
+        this.console = console;
+        this.ui = ui;
+        this.http = http;
+        this.editor = new SimpleJsonEditor(console, ui);
     }
 
-    public void handleCommand(String command, String argument) {
-        switch (command) {
-            case "group":
-                handleGroupCommand(argument);
-                break;
-            case "api":
-                handleApiCommand(argument);
-                break;
-            case "run":
-                runSavedRequest(argument);
-                break;
-            default:
-                uiManager.displayError("Unknown API collection command: " + command);
-                uiManager.displayInfo("Type 'help' for available commands");
+    void group(String argument) {
+        String[] parts = argument.split("\\s+", 2);
+        String rest = parts.length > 1 ? parts[1].trim() : "";
+        switch (parts[0].toLowerCase()) {
+            case "", "list" -> listGroups();
+            case "create" -> createGroup(rest);
+            case "show" -> showGroup(Tokenizer.unquote(rest));
+            case "rename" -> renameGroup(rest);
+            case "delete" -> deleteGroup(rest);
+            default -> ui.error("Usage: group <create|list|show|rename|delete>");
         }
     }
 
-    private void handleGroupCommand(String argument) {
-        if (argument.isEmpty()) {
-            listGroups();
+    void api(String argument) {
+        String[] parts = argument.split("\\s+", 2);
+        String rest = parts.length > 1 ? parts[1].trim() : "";
+        switch (parts[0].toLowerCase()) {
+            case "save" -> saveApi(rest);
+            case "list" -> showGroup(Tokenizer.unquote(rest));
+            case "show" -> showApi(rest);
+            case "edit" -> editApi(rest);
+            case "expect" -> expect(rest);
+            case "delete" -> deleteApi(rest);
+            default -> ui.error("Usage: api <save|list|show|edit|expect|delete>");
+        }
+    }
+
+    void run(String argument) {
+        List<String> words = Tokenizer.split(argument);
+        boolean toFile = words.size() == 3 && words.get(1).equals("-o");
+        if (words.size() != 1 && !toFile) {
+            ui.error("Usage: run <id> [-o <file>]");
             return;
         }
+        SavedRequest saved = requireRequest(words.get(0));
+        ui.info("Running saved request: " + saved.name());
+        http.execute(saved.request(), true, toFile ? Path.of(words.get(2)) : null);
+    }
 
-        String[] parts = argument.split("\\s+", 2);
-        String subCommand = parts[0].toLowerCase();
-        String subArgument = parts.length > 1 ? parts[1] : "";
-
-        switch (subCommand) {
-            case "create":
-                createGroup(subArgument);
-                break;
-            case "list":
-                listGroups();
-                break;
-            case "show":
-                showGroup(subArgument);
-                break;
-            case "rename":
-                renameGroup(subArgument);
-                break;
-            case "delete":
-                deleteGroup(subArgument);
-                break;
-            default:
-                uiManager.displayError("Unknown group command: " + subCommand);
-                printGroupHelp();
+    /** Runs every request in a group. Without expectations, a status below 400 passes. */
+    void test(String argument) {
+        Group group = requireGroup(Tokenizer.unquote(argument));
+        List<SavedRequest> requests = collections.requestsIn(group.id());
+        int failures = 0;
+        for (SavedRequest saved : requests) {
+            String problem = check(saved);
+            if (problem == null) {
+                System.out.println("PASS  " + saved.name());
+            } else {
+                failures++;
+                System.out.println("FAIL  " + saved.name() + ": " + problem);
+            }
+        }
+        String summary = (requests.size() - failures) + " passed, " + failures + " failed";
+        if (failures > 0 || requests.isEmpty()) {
+            ui.error(summary);
+        } else {
+            ui.success(summary);
         }
     }
 
-    private void handleApiCommand(String argument) {
-        if (argument.isEmpty()) {
-            uiManager.displayError("Missing API command arguments");
-            printApiHelp();
+    /** Returns why the request failed, or null if it passed. */
+    private String check(SavedRequest saved) {
+        try {
+            HttpRequestHandler.Response response = http.send(variables.apply(saved.request()), true);
+            List<Assertion> expected = collections.assertions(saved.id());
+            if (expected.isEmpty()) {
+                return response.status() < 400 ? null : "status " + response.status();
+            }
+            for (Assertion assertion : expected) {
+                Assertion resolved = new Assertion(assertion.kind(), variables.apply(assertion.expected()));
+                if (!resolved.passes(response.status(), response.body())) {
+                    return "expected " + assertion + " (status " + response.status() + ")";
+                }
+            }
+            return null;
+        } catch (IOException | IllegalArgumentException e) {
+            return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "interrupted";
+        }
+    }
+
+    private void expect(String argument) {
+        String[] parts = argument.split("\\s+", 3);
+        if (parts.length == 2 && parts[1].equals("clear")) {
+            collections.clearAssertions(requireRequest(parts[0]).id());
+            ui.success("Expectations cleared");
+        } else if (parts.length == 3) {
+            SavedRequest saved = requireRequest(parts[0]);
+            collections.addAssertion(saved.id(), new Assertion(parts[1], Tokenizer.unquote(parts[2])));
+            ui.success("Expectation added to " + saved.name());
+        } else {
+            ui.error("Usage: api expect <id> status <code> | contains <text> | clear");
+        }
+    }
+
+    /** Prompts for each field; an empty answer keeps the current value. */
+    private void editApi(String argument) {
+        SavedRequest saved = requireRequest(argument);
+        ApiRequest request = saved.request();
+        String name = keep("Name", saved.name());
+        String method = keep("HTTP method", request.method()).toUpperCase();
+        if (!method.matches("[A-Z]+")) {
+            ui.error("Invalid HTTP method: " + method);
             return;
         }
+        String url = keep("URL", request.url());
+        checkUrl(url);
+        Map<String, String> headers = request.headers();
+        if (console.confirm("Replace the " + headers.size() + " header(s)?")) {
+            headers = askHeaders();
+        }
+        String body = request.body();
+        if (console.confirm("Replace the body?")) {
+            body = askBody();
+        }
+        String description = keep("Description", saved.description() == null ? "" : saved.description());
+        collections.updateRequest(saved.id(), name, new ApiRequest(method, url, headers, body), description);
+        ui.success("API request updated: " + name);
+    }
 
-        String[] parts = argument.split("\\s+", 2);
-        String subCommand = parts[0].toLowerCase();
-        String subArgument = parts.length > 1 ? parts[1] : "";
-
-        switch (subCommand) {
-            case "save":
-                saveApi(subArgument);
-                break;
-            case "list":
-                listApis(subArgument);
-                break;
-            case "show":
-                showApi(subArgument);
-                break;
-            case "delete":
-                deleteApi(subArgument);
-                break;
-            default:
-                uiManager.displayError("Unknown API command: " + subCommand);
-                printApiHelp();
+    // A URL with placeholders can only be checked once the variables are known.
+    private static void checkUrl(String url) {
+        if (!url.contains("{{")) {
+            HttpRequestHandler.toUri(url);
         }
     }
 
-    private void printGroupHelp() {
-        uiManager.displayInfo("Group Commands:");
-        uiManager.displayInfo("  group create <name> - Create a new API group");
-        uiManager.displayInfo("  group list - List all API groups");
-        uiManager.displayInfo("  group show <id|name> - Show details of a specific group");
-        uiManager.displayInfo("  group rename <id> <new_name> - Rename a group");
-        uiManager.displayInfo("  group delete <id> - Delete a group");
+    private String keep(String label, String current) {
+        String answer = console.ask(label + " [" + current + "]:");
+        return answer.isEmpty() ? current : answer;
     }
 
-    private void printApiHelp() {
-        uiManager.displayInfo("API Commands:");
-        uiManager.displayInfo("  api save <group_id|group_name> <name> - Save current or new API request to a group");
-        uiManager.displayInfo("  api list <group_id|group_name> - List all APIs in a group");
-        uiManager.displayInfo("  api show <id> - Show details of a specific API");
-        uiManager.displayInfo("  api delete <id> - Delete an API request");
-        uiManager.displayInfo("  run <id> - Execute a saved API request");
+    void exportGroup(String argument) {
+        List<String> words = Tokenizer.split(argument);
+        if (words.size() != 2) {
+            ui.error("Usage: export <group> <file>");
+            return;
+        }
+        Group group = requireGroup(words.get(0));
+        List<PostmanFormat.Entry> entries = collections.requestsIn(group.id()).stream()
+                .map(s -> new PostmanFormat.Entry(s.name(), s.request(), s.description(),
+                        collections.assertions(s.id())))
+                .toList();
+        Path file = Path.of(words.get(1));
+        try {
+            Files.writeString(file, PostmanFormat.write(group.name(), entries), StandardOpenOption.CREATE_NEW);
+            Console.restrictToOwner(file);
+        } catch (FileAlreadyExistsException e) {
+            ui.error("File already exists: " + file);
+            return;
+        } catch (IOException e) {
+            ui.error("Cannot write " + file + ": " + e.getMessage());
+            return;
+        }
+        ui.success("Exported " + entries.size() + " request(s) to " + file);
+        if (entries.stream().flatMap(e -> e.request().headers().keySet().stream()).anyMatch(Secrets::isSecret)) {
+            ui.warning("The file contains credentials in plain text");
+        }
+    }
+
+    void importCollection(String argument) {
+        List<String> words = Tokenizer.split(argument);
+        if (words.isEmpty() || words.size() > 2) {
+            ui.error("Usage: import <file> [group]");
+            return;
+        }
+        PostmanFormat.Collection collection;
+        try {
+            collection = PostmanFormat.read(Files.readString(Path.of(words.get(0))));
+        } catch (IOException e) {
+            ui.error("Cannot read " + words.get(0) + ": " + e.getMessage());
+            return;
+        }
+        Group group = collections.importGroup(
+                words.size() == 2 ? words.get(1) : collection.name(), collection.entries());
+        collection.warnings().forEach(ui::warning);
+        ui.success("Imported " + collection.entries().size() + " request(s) into " + group.name());
+    }
+
+    /** {@code env [list | use <name>]} */
+    void environment(String argument) {
+        List<String> words = Tokenizer.split(argument);
+        if (words.isEmpty() || words.equals(List.of("list"))) {
+            String active = collections.activeEnvironment();
+            for (String name : collections.environments()) {
+                System.out.println((name.equals(active) ? "* " : "  ") + name);
+            }
+        } else if (words.size() == 2 && words.get(0).equals("use") && words.get(1).matches(Variables.NAME)) {
+            collections.useEnvironment(words.get(1));
+            ui.success("Environment: " + words.get(1));
+        } else {
+            ui.error("Usage: env [list | use <name>]");
+        }
+    }
+
+    /** {@code var [list | set <name> <value> | unset <name>]} */
+    void variable(String argument) {
+        String[] parts = argument.split("\\s+", 3);
+        String environment = collections.activeEnvironment();
+        switch (parts[0]) {
+            case "", "list" -> collections.variables(environment).forEach((name, value) ->
+                    System.out.println("  " + name + " = " + (Secrets.isSecret(name) ? "********" : value)));
+            case "set" -> {
+                if (parts.length < 3 || !parts[1].matches(Variables.NAME)) {
+                    ui.error("Usage: var set <name> <value>");
+                    return;
+                }
+                collections.setVariable(environment, parts[1], Tokenizer.unquote(parts[2]));
+                ui.success("Set " + parts[1] + " in " + environment);
+            }
+            case "unset" -> {
+                if (parts.length == 2 && collections.unsetVariable(environment, parts[1])) {
+                    ui.success("Removed " + parts[1]);
+                } else {
+                    ui.error("No such variable in " + environment);
+                }
+            }
+            default -> ui.error("Usage: var [list | set <name> <value> | unset <name>]");
+        }
     }
 
     private void createGroup(String argument) {
-        if (argument.isEmpty()) {
-            uiManager.displayError("Group name is required");
+        List<String> words = Tokenizer.split(argument);
+        if (words.isEmpty()) {
+            ui.error("Usage: group create <name> [description]");
             return;
         }
-
-        String[] parts = argument.split("\\s+", 2);
-        String name = parts[0];
-        String description = parts.length > 1 ? parts[1] : "";
-
-        if (description.isEmpty()) {
-            System.out.print("Enter group description (optional): ");
-            description = scanner.nextLine().trim();
+        String description = String.join(" ", words.subList(1, words.size()));
+        if (description.isEmpty() && console.isInteractive()) {
+            description = console.ask("Enter group description (optional):");
         }
-
-        if (collectionManager.createGroup(name, description)) {
-            uiManager.displaySuccess("Group created: " + name);
-        }
+        Group group = collections.createGroup(words.get(0), description);
+        ui.success("Group created: " + group.name() + " (ID " + group.id() + ")");
     }
 
     private void listGroups() {
-        List<Map<String, Object>> groups = collectionManager.getAllGroups();
-
+        List<Group> groups = collections.allGroups();
         if (groups.isEmpty()) {
-            uiManager.displayInfo("No API groups found. Create one using 'group create <name>'");
-            return;
+            ui.info("No API groups found. Create one using 'group create <name>'");
         }
-
-        uiManager.displayInfo("API Groups:");
-        for (Map<String, Object> group : groups) {
-            int id = (int) group.get("id");
-            String name = (String) group.get("name");
-            String description = (String) group.get("description");
-
-            System.out.printf("  %d. %s%s\n",
-                    id,
-                    name,
-                    (description != null && !description.isEmpty() ? " - " + description : ""));
+        for (Group group : groups) {
+            String description = group.description();
+            System.out.println("  " + group.id() + ". " + group.name()
+                    + (description == null || description.isEmpty() ? "" : " - " + description));
         }
     }
 
-    private void showGroup(String argument) {
-        if (argument.isEmpty()) {
-            uiManager.displayError("Group ID or name is required");
-            return;
-        }
+    private Group requireGroup(String idOrName) {
+        return collections.findGroup(idOrName)
+                .orElseThrow(() -> new IllegalArgumentException("Group not found: " + idOrName));
+    }
 
-        Map<String, Object> group;
-        try {
-            int groupId = Integer.parseInt(argument);
-            group = collectionManager.getGroupById(groupId);
-        } catch (NumberFormatException e) {
-            Integer groupId = collectionManager.getGroupIdByName(argument);
-            if (groupId == null) {
-                uiManager.displayError("Group not found: " + argument);
-                return;
-            }
-            group = collectionManager.getGroupById(groupId);
-        }
-
-        if (group == null) {
-            uiManager.displayError("Group not found");
-            return;
-        }
-
-        int groupId = (int) group.get("id");
-        String name = (String) group.get("name");
-        String description = (String) group.get("description");
-
-        uiManager.displayInfo("Group Details:");
-        System.out.println("  ID: " + groupId);
-        System.out.println("  Name: " + name);
-        if (description != null && !description.isEmpty()) {
-            System.out.println("  Description: " + description);
-        }
-
-        // List APIs in this group
-        List<Map<String, Object>> requests = collectionManager.getRequestsByGroupId(groupId);
+    private void showGroup(String idOrName) {
+        Group group = requireGroup(idOrName);
+        ui.info("Group " + group.id() + ": " + group.name());
+        List<SavedRequest> requests = collections.requestsIn(group.id());
         if (requests.isEmpty()) {
-            uiManager.displayInfo("No API requests in this group");
-        } else {
-            uiManager.displayInfo("API Requests in this group:");
-            for (Map<String, Object> request : requests) {
-                System.out.printf("  %d. [%s] %s - %s\n",
-                        (int) request.get("id"),
-                        ((String) request.get("method")).toUpperCase(),
-                        (String) request.get("name"),
-                        (String) request.get("url"));
-            }
+            ui.info("No API requests in this group");
+        }
+        for (SavedRequest saved : requests) {
+            System.out.println("  " + saved.id() + ". [" + saved.request().method() + "] "
+                    + saved.name() + " - " + saved.request().url());
         }
     }
 
     private void renameGroup(String argument) {
-        Pattern pattern = Pattern.compile("(\\d+)\\s+(.+)");
-        Matcher matcher = pattern.matcher(argument);
-
-        if (!matcher.matches()) {
-            uiManager.displayError("Usage: group rename <id> <new_name>");
+        String[] parts = argument.split("\\s+", 2);
+        if (parts.length < 2) {
+            ui.error("Usage: group rename <id> <new_name>");
             return;
         }
-
-        int groupId = Integer.parseInt(matcher.group(1));
-        String newName = matcher.group(2);
-
-        if (collectionManager.renameGroup(groupId, newName)) {
-            uiManager.displaySuccess("Group renamed to: " + newName);
-        } else {
-            uiManager.displayError("Failed to rename group. Group might not exist.");
-        }
+        Group group = requireGroup(parts[0]);
+        String name = Tokenizer.unquote(parts[1]);
+        collections.renameGroup(group.id(), name);
+        ui.success("Group renamed to: " + name);
     }
 
     private void deleteGroup(String argument) {
-        if (argument.isEmpty()) {
-            uiManager.displayError("Group ID is required");
+        Group group = requireGroup(Tokenizer.unquote(argument));
+        if (!console.confirm("Delete group '" + group.name() + "' and all its requests?")) {
+            ui.info("Deletion cancelled");
             return;
         }
-
-        try {
-            int groupId = Integer.parseInt(argument);
-
-            System.out.println("⚠️ This will delete the group and all its API requests.");
-            System.out.print("Are you sure? (y/n): ");
-            String confirm = scanner.nextLine().trim().toLowerCase();
-
-            if (confirm.equals("y") || confirm.equals("yes")) {
-                if (collectionManager.deleteGroup(groupId)) {
-                    uiManager.displaySuccess("Group deleted");
-                } else {
-                    uiManager.displayError("Failed to delete group. Group might not exist.");
-                }
-            } else {
-                uiManager.displayInfo("Deletion cancelled");
-            }
-        } catch (NumberFormatException e) {
-            uiManager.displayError("Invalid group ID: " + argument);
-        }
+        collections.deleteGroup(group.id());
+        ui.success("Group deleted");
     }
 
     private void saveApi(String argument) {
-        Pattern pattern = Pattern.compile("([^\\s]+)\\s+(.+)");
-        Matcher matcher = pattern.matcher(argument);
-
-        if (!matcher.matches()) {
-            uiManager.displayError("Usage: api save <group_id|group_name> <name>");
+        List<String> words = Tokenizer.split(argument);
+        if (words.size() < 2) {
+            ui.error("Usage: api save <group_id|group_name> <name>");
             return;
         }
+        Group group = requireGroup(words.get(0));
+        String name = String.join(" ", words.subList(1, words.size()));
 
-        String groupIdentifier = matcher.group(1);
-        String requestName = matcher.group(2);
+        String method = console.ask("HTTP method (GET, POST, PUT, PATCH, DELETE):").toUpperCase();
+        if (!method.matches("GET|POST|PUT|PATCH|DELETE")) {
+            ui.error("Invalid HTTP method: " + method);
+            return;
+        }
+        String url = console.ask("URL:");
+        checkUrl(url); // before asking for more
+        Map<String, String> headers = askHeaders();
+        String body = method.matches("POST|PUT|PATCH") ? askBody() : null;
+        String description = console.ask("Description (optional):");
+        collections.saveRequest(group.id(), name, new ApiRequest(method, url, headers, body), description);
+        ui.success("API request saved: " + name);
+    }
 
-        int groupId;
+    Map<String, String> askHeaders() {
+        Map<String, String> headers = new LinkedHashMap<>();
+        while (console.confirm("Add header?")) {
+            String name = console.ask("Header name:");
+            String value = console.ask("Header value:");
+            if (!name.isEmpty()) {
+                headers.put(name, value);
+            }
+        }
+        return headers;
+    }
+
+    String askBody() {
+        String body = console.ask("Request body (enter 'json' for the JSON editor, or type it):");
+        return body.equalsIgnoreCase("json") ? editor.editJson("{}") : body;
+    }
+
+    /** Offers to store a request that has just been executed. */
+    void offerToSave(ApiRequest request) {
+        if (!console.isInteractive() || !console.confirm("Save this request?")) {
+            return;
+        }
+        String name = console.ask("Name for this request:");
+        if (name.isEmpty()) {
+            ui.error("Request name cannot be empty");
+            return;
+        }
+        List<Group> groups = collections.allGroups();
+        for (int i = 0; i < groups.size(); i++) {
+            System.out.println("  " + (i + 1) + ". " + groups.get(i).name());
+        }
+        int create = groups.size() + 1;
+        System.out.println("  " + create + ". Create new group");
+        int choice;
         try {
-            groupId = Integer.parseInt(groupIdentifier);
-
-            if (collectionManager.getGroupById(groupId) == null) {
-                uiManager.displayError("Group not found with ID: " + groupId);
-                return;
-            }
+            choice = Integer.parseInt(console.ask("Enter your choice (1-" + create + "):"));
         } catch (NumberFormatException e) {
-            Integer id = collectionManager.getGroupIdByName(groupIdentifier);
-            if (id == null) {
-                uiManager.displayError("Group not found: " + groupIdentifier);
-                return;
-            }
-            groupId = id;
+            choice = 0;
         }
-
-        System.out.print("HTTP Method (GET, POST, PUT, DELETE): ");
-        String method = scanner.nextLine().trim().toUpperCase();
-        if (!method.matches("GET|POST|PUT|DELETE")) {
-            uiManager.displayError("Invalid HTTP method: " + method);
+        if (choice < 1 || choice > create) {
+            ui.error("Invalid choice; request not saved");
             return;
         }
+        Group group = choice < create
+                ? groups.get(choice - 1)
+                : collections.createGroup(console.ask("New group name:"),
+                        console.ask("Group description (optional):"));
+        collections.saveRequest(group.id(), name, request, console.ask("Description (optional):"));
+        ui.success("API request saved: " + name);
+    }
 
-        System.out.print("URL: ");
-        String url = scanner.nextLine().trim();
-        if (url.isEmpty()) {
-            uiManager.displayError("URL cannot be empty");
-            return;
-        }
-
-        Map<String, String> headers = new HashMap<>();
-        boolean addingHeaders = true;
-        while (addingHeaders) {
-            System.out.print("Add header? (y/n): ");
-            String addHeader = scanner.nextLine().trim().toLowerCase();
-            if (addHeader.equals("y")) {
-                System.out.print("Header name: ");
-                String headerName = scanner.nextLine().trim();
-                System.out.print("Header value: ");
-                String headerValue = scanner.nextLine().trim();
-                headers.put(headerName, headerValue);
-            } else {
-                addingHeaders = false;
-            }
-        }
-
-        StringBuilder headersJson = new StringBuilder("{");
-        boolean first = true;
-        for (Map.Entry<String, String> entry : headers.entrySet()) {
-            if (!first) {
-                headersJson.append(", ");
-            }
-            headersJson.append("\"").append(entry.getKey()).append("\": \"")
-                    .append(entry.getValue()).append("\"");
-            first = false;
-        }
-        headersJson.append("}");
-
-        String body = "";
-        if (method.equals("POST") || method.equals("PUT")) {
-            System.out.print("Request body (enter 'json' for JSON editor, or type directly): ");
-            String bodyInput = scanner.nextLine().trim();
-
-            if (bodyInput.equalsIgnoreCase("json")) {
-                SimpleJsonEditor editor = new SimpleJsonEditor();
-                body = editor.editJson("{}");
-            } else if (!bodyInput.isEmpty()) {
-                body = bodyInput;
-            }
-        }
-
-        System.out.print("Description (optional): ");
-        String description = scanner.nextLine().trim();
-
-        if (collectionManager.saveRequest(groupId, requestName, method, url,
-                headersJson.toString(), body, description)) {
-            uiManager.displaySuccess("API request saved: " + requestName);
+    private static int parseId(String argument) {
+        try {
+            return Integer.parseInt(argument.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("A numeric request ID is required");
         }
     }
 
-    private void listApis(String argument) {
-        if (argument.isEmpty()) {
-            uiManager.displayError("Group ID or name is required");
-            return;
-        }
-
-        int groupId;
-        try {
-            groupId = Integer.parseInt(argument);
-        } catch (NumberFormatException e) {
-            Integer id = collectionManager.getGroupIdByName(argument);
-            if (id == null) {
-                uiManager.displayError("Group not found: " + argument);
-                return;
-            }
-            groupId = id;
-        }
-
-        Map<String, Object> group = collectionManager.getGroupById(groupId);
-        if (group == null) {
-            uiManager.displayError("Group not found with ID: " + groupId);
-            return;
-        }
-
-        List<Map<String, Object>> requests = collectionManager.getRequestsByGroupId(groupId);
-
-        if (requests.isEmpty()) {
-            uiManager.displayInfo("No API requests in group: " + group.get("name"));
-            return;
-        }
-
-        uiManager.displayInfo("API Requests in " + group.get("name") + ":");
-        for (Map<String, Object> request : requests) {
-            System.out.printf("  %d. [%s] %s - %s\n",
-                    (int) request.get("id"),
-                    ((String) request.get("method")).toUpperCase(),
-                    (String) request.get("name"),
-                    (String) request.get("url"));
-
-            String description = (String) request.get("description");
-            if (description != null && !description.isEmpty()) {
-                System.out.println("     " + description);
-            }
-        }
+    private SavedRequest requireRequest(String argument) {
+        int id = parseId(argument);
+        return collections.findRequest(id)
+                .orElseThrow(() -> new IllegalArgumentException("API request not found: " + id));
     }
 
     private void showApi(String argument) {
-        if (argument.isEmpty()) {
-            uiManager.displayError("API request ID is required");
-            return;
+        SavedRequest saved = requireRequest(argument);
+        ApiRequest request = saved.request();
+        System.out.println("  ID: " + saved.id());
+        System.out.println("  Name: " + saved.name());
+        System.out.println("  Method: " + request.method());
+        System.out.println("  URL: " + request.url());
+        if (saved.description() != null && !saved.description().isEmpty()) {
+            System.out.println("  Description: " + saved.description());
         }
-
-        try {
-            int requestId = Integer.parseInt(argument);
-            Map<String, Object> request = collectionManager.getRequestById(requestId);
-
-            if (request == null) {
-                uiManager.displayError("API request not found with ID: " + requestId);
-                return;
-            }
-
-            uiManager.displayInfo("API Request Details:");
-            System.out.println("  ID: " + request.get("id"));
-            System.out.println("  Name: " + request.get("name"));
-            System.out.println("  Method: " + request.get("method"));
-            System.out.println("  URL: " + request.get("url"));
-
-            String description = (String) request.get("description");
-            if (description != null && !description.isEmpty()) {
-                System.out.println("  Description: " + description);
-            }
-
-            String headers = (String) request.get("headers");
-            if (headers != null && !headers.equals("{}")) {
-                System.out.println("  Headers: ");
-                try {
-                    System.out.println(jsonFormatter.formatJson(headers));
-                } catch (Exception e) {
-                    System.out.println("    " + headers);
-                }
-            }
-
-            String body = (String) request.get("body");
-            if (body != null && !body.isEmpty()) {
-                System.out.println("  Body: ");
-                if (body.trim().startsWith("{") || body.trim().startsWith("[")) {
-                    try {
-                        System.out.println(jsonFormatter.formatJson(body));
-                    } catch (Exception e) {
-                        System.out.println("    " + body);
-                    }
-                } else {
-                    System.out.println("    " + body);
-                }
-            }
-
-        } catch (NumberFormatException e) {
-            uiManager.displayError("Invalid request ID: " + argument);
+        request.headers().forEach((name, value) -> System.out.println("  Header: " + name + ": "
+                + (Secrets.isSecret(name) && !value.contains("{{") ? "********" : value)));
+        collections.assertions(saved.id()).forEach(a -> System.out.println("  Expect: " + a));
+        if (request.body() != null) {
+            JsonFormatter json = new JsonFormatter();
+            System.out.println("  Body:");
+            System.out.println(json.isValidJson(request.body())
+                    ? json.formatJson(request.body())
+                    : request.body());
         }
     }
 
     private void deleteApi(String argument) {
-        if (argument.isEmpty()) {
-            uiManager.displayError("API request ID is required");
+        SavedRequest saved = requireRequest(argument);
+        if (!console.confirm("Delete request '" + saved.name() + "'?")) {
+            ui.info("Deletion cancelled");
             return;
         }
-
-        try {
-            int requestId = Integer.parseInt(argument);
-
-            System.out.println("⚠️ Are you sure you want to delete this API request?");
-            System.out.print("Confirm (y/n): ");
-            String confirm = scanner.nextLine().trim().toLowerCase();
-
-            if (confirm.equals("y") || confirm.equals("yes")) {
-                if (collectionManager.deleteRequest(requestId)) {
-                    uiManager.displaySuccess("API request deleted");
-                } else {
-                    uiManager.displayError("Failed to delete API request. Request might not exist.");
-                }
-            } else {
-                uiManager.displayInfo("Deletion cancelled");
-            }
-
-        } catch (NumberFormatException e) {
-            uiManager.displayError("Invalid request ID: " + argument);
-        }
-    }
-
-    private void runSavedRequest(String argument) {
-        if (argument.isEmpty()) {
-            uiManager.displayError("API request ID is required");
-            return;
-        }
-
-        try {
-            int requestId = Integer.parseInt(argument);
-            Map<String, Object> request = collectionManager.getRequestById(requestId);
-
-            if (request == null) {
-                uiManager.displayError("API request not found with ID: " + requestId);
-                return;
-            }
-
-            String method = (String) request.get("method");
-            String url = (String) request.get("url");
-            String headersJson = (String) request.get("headers");
-            String body = (String) request.get("body");
-
-            Request httpRequest = new Request(method, url);
-
-            if (headersJson != null && !headersJson.equals("{}")) {
-                try {
-                    headersJson = headersJson.replaceAll("[{}\"]", "");
-                    String[] headerPairs = headersJson.split(",");
-                    for (String pair : headerPairs) {
-                        String[] keyValue = pair.split(":", 2);
-                        if (keyValue.length == 2) {
-                            String key = keyValue[0].trim();
-                            String value = keyValue[1].trim();
-                            httpRequest.addHeader(key, value);
-                        }
-                    }
-                } catch (Exception e) {
-                    System.out.println("⚠️ Error parsing headers: " + e.getMessage());
-                }
-            }
-
-            if ((method.equals("POST") || method.equals("PUT")) && body != null && !body.isEmpty()) {
-                httpRequest.setBody(body);
-            }
-
-            uiManager.displayInfo("Executing saved request: [" + method + "] " + request.get("name"));
-            requestHandler.executeRequest(httpRequest);
-
-        } catch (NumberFormatException e) {
-            uiManager.displayError("Invalid request ID: " + argument);
-        }
+        collections.deleteRequest(saved.id());
+        ui.success("API request deleted");
     }
 }
