@@ -16,6 +16,7 @@ Interactive HTTP client. Java 17, no build tool; dependencies are vendored jars 
 |---|---|
 | `CurlBabyApp` | Wiring and main loop |
 | `Console` | The only reader of stdin; history |
+| `Completion` | Tab completion; update its lists when adding commands |
 | `CommandProcessor` | Command dispatch |
 | `ApiCollectionCommands` / `ApiCollectionManager` | Saved requests: UI / SQLite |
 | `HttpRequestHandler`, `ApiRequest` | Sending, redirects, printing |

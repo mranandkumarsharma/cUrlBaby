@@ -329,6 +329,30 @@ class AppTest {
     }
 
     @Test
+    void completesCommandsAndStoredNames() {
+        run("group create \"My APIs\" d\ngroup create web d\nvar set base u\nenv use prod\n"
+                + "var set host h\n", false);
+        try (ApiCollectionManager store = new ApiCollectionManager(dir.resolve("test.db"))) {
+            Completion completion = new Completion(store);
+            assertTrue(completion.options(java.util.List.of(), "").contains("group"));
+            assertTrue(completion.options(java.util.List.of("api"), "").contains("capture"));
+            assertEquals(java.util.List.of("\"My APIs\"", "web"),
+                    completion.options(java.util.List.of("test"), ""));
+            assertEquals(java.util.List.of("\"My APIs\"", "web"),
+                    completion.options(java.util.List.of("api", "save"), ""));
+            assertEquals(java.util.List.of("default", "prod"),
+                    completion.options(java.util.List.of("env", "use"), ""));
+            assertEquals(java.util.List.of("host"), completion.options(java.util.List.of("var", "unset"), ""));
+            assertEquals(java.util.List.of("http://{{host}}"),
+                    completion.options(java.util.List.of("get"), "http://{{ho"));
+            assertEquals(java.util.List.of(), completion.options(java.util.List.of("get"), ""));
+        }
+        assertTrue(Completion.wantsFile(java.util.List.of("edit"), ""));
+        assertTrue(Completion.wantsFile(java.util.List.of("run", "1", "-o"), ""));
+        assertFalse(Completion.wantsFile(java.util.List.of("export"), ""));
+    }
+
+    @Test
     void errorsDoNotEndTheSession() {
         String output = run("get " + base + "/empty\nbogus\ncurl -k x\nset timeout -1\nrun 99\n"
                 + "json format {oops\nget http://127.0.0.1:1\nget " + base + "/echo\n", false);
