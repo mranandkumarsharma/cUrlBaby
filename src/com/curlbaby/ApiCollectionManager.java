@@ -93,6 +93,14 @@ class ApiCollectionManager implements AutoCloseable {
                         kind TEXT NOT NULL,
                         expected TEXT NOT NULL,
                         FOREIGN KEY (request_id) REFERENCES api_requests(id) ON DELETE CASCADE)""");
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS captures (
+                        request_id INTEGER NOT NULL,
+                        variable TEXT NOT NULL,
+                        source TEXT NOT NULL,
+                        path TEXT NOT NULL,
+                        PRIMARY KEY (request_id, variable),
+                        FOREIGN KEY (request_id) REFERENCES api_requests(id) ON DELETE CASCADE)""");
             statement.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
             Console.restrictToOwner(path); // saved headers may hold credentials
         } catch (SQLException | IOException e) {
@@ -225,6 +233,28 @@ class ApiCollectionManager implements AutoCloseable {
         }, requestId);
     }
 
+    /** Replaces any capture of the same variable for this request. */
+    void addCapture(int requestId, Capture capture) {
+        update("INSERT OR REPLACE INTO captures (request_id, variable, source, path) VALUES (?, ?, ?, ?)",
+                requestId, capture.variable(), capture.source(), capture.path());
+    }
+
+    void clearCaptures(int requestId) {
+        update("DELETE FROM captures WHERE request_id = ?", requestId);
+    }
+
+    List<Capture> captures(int requestId) {
+        return query("SELECT variable, source, path FROM captures WHERE request_id = ? ORDER BY rowid", s -> {
+            List<Capture> found = new ArrayList<>();
+            try (ResultSet rs = s.executeQuery()) {
+                while (rs.next()) {
+                    found.add(new Capture(rs.getString(1), rs.getString(2), rs.getString(3)));
+                }
+            }
+            return found;
+        }, requestId);
+    }
+
     /** Creates a group holding all the given requests, or nothing on failure. */
     Group importGroup(String name, List<PostmanFormat.Entry> entries) {
         try {
@@ -234,6 +264,7 @@ class ApiCollectionManager implements AutoCloseable {
                 for (PostmanFormat.Entry entry : entries) {
                     int id = saveRequest(group.id(), entry.name(), entry.request(), entry.description());
                     entry.assertions().forEach(a -> addAssertion(id, a));
+                    entry.captures().forEach(c -> addCapture(id, c));
                 }
                 connection().commit();
                 return group;

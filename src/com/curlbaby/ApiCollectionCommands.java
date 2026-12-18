@@ -54,8 +54,9 @@ class ApiCollectionCommands {
             case "show" -> showApi(rest);
             case "edit" -> editApi(rest);
             case "expect" -> expect(rest);
+            case "capture" -> capture(rest);
             case "delete" -> deleteApi(rest);
-            default -> ui.error("Usage: api <save|list|show|edit|expect|delete>");
+            default -> ui.error("Usage: api <save|list|show|edit|expect|capture|delete>");
         }
     }
 
@@ -68,7 +69,11 @@ class ApiCollectionCommands {
         }
         SavedRequest saved = requireRequest(words.get(0));
         ui.info("Running saved request: " + saved.name());
-        http.execute(saved.request(), true, toFile ? Path.of(words.get(2)) : null);
+        HttpRequestHandler.Response response =
+                http.execute(saved.request(), true, toFile ? Path.of(words.get(2)) : null);
+        if (response != null && response.status() < 400) {
+            capture(saved, response);
+        }
     }
 
     /** Runs every request in a group. Without expectations, a status below 400 passes. */
@@ -98,8 +103,8 @@ class ApiCollectionCommands {
         try {
             HttpRequestHandler.Response response = http.send(variables.apply(saved.request()), true);
             List<Assertion> expected = collections.assertions(saved.id());
-            if (expected.isEmpty()) {
-                return response.status() < 400 ? null : "status " + response.status();
+            if (expected.isEmpty() && response.status() >= 400) {
+                return "status " + response.status();
             }
             for (Assertion assertion : expected) {
                 Assertion resolved = new Assertion(assertion.kind(), variables.apply(assertion.expected()));
@@ -107,12 +112,38 @@ class ApiCollectionCommands {
                     return "expected " + assertion + " (status " + response.status() + ")";
                 }
             }
+            // Only a passing request feeds the ones that follow it.
+            capture(saved, response);
             return null;
         } catch (IOException | IllegalArgumentException e) {
             return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return "interrupted";
+        }
+    }
+
+    /** Stores captured values in the active environment. */
+    private void capture(SavedRequest saved, HttpRequestHandler.Response response) {
+        for (Capture capture : collections.captures(saved.id())) {
+            String value = capture.extract(response.headers(), response.body());
+            collections.setVariable(collections.activeEnvironment(), capture.variable(), value);
+            ui.info("Captured {{" + capture.variable() + "}}");
+        }
+    }
+
+    private void capture(String argument) {
+        String[] parts = argument.split("\\s+", 4);
+        if (parts.length == 2 && parts[1].equals("clear")) {
+            collections.clearCaptures(requireRequest(parts[0]).id());
+            ui.success("Captures cleared");
+        } else if (parts.length == 4) {
+            SavedRequest saved = requireRequest(parts[0]);
+            collections.addCapture(saved.id(),
+                    new Capture(parts[1], parts[2], Tokenizer.unquote(parts[3])));
+            ui.success("Capture added to " + saved.name());
+        } else {
+            ui.error("Usage: api capture <id> <variable> body <json.path> | header <name> | clear");
         }
     }
 
@@ -176,7 +207,7 @@ class ApiCollectionCommands {
         Group group = requireGroup(words.get(0));
         List<PostmanFormat.Entry> entries = collections.requestsIn(group.id()).stream()
                 .map(s -> new PostmanFormat.Entry(s.name(), s.request(), s.description(),
-                        collections.assertions(s.id())))
+                        collections.assertions(s.id()), collections.captures(s.id())))
                 .toList();
         Path file = Path.of(words.get(1));
         try {
@@ -423,6 +454,7 @@ class ApiCollectionCommands {
         request.headers().forEach((name, value) -> System.out.println("  Header: " + name + ": "
                 + (Secrets.isSecret(name) && !value.contains("{{") ? "********" : value)));
         collections.assertions(saved.id()).forEach(a -> System.out.println("  Expect: " + a));
+        collections.captures(saved.id()).forEach(c -> System.out.println("  Capture: " + c));
         if (request.body() != null) {
             JsonFormatter json = new JsonFormatter();
             System.out.println("  Body:");

@@ -23,6 +23,8 @@ class CommandProcessor {
               api save <group> <name> | list <group> | show <id> | delete <id>
               api edit <id>
               api expect <id> status <code> | contains <text> | clear
+              api capture <id> <variable> body <json.path> | header <name>
+              api capture <id> clear
               run <id> [-o <file>]
               test <group>                    Run a group and check expectations
               export <group> <file> | import <file> [group]    (Postman v2.1)

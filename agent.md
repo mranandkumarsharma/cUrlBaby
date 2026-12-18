@@ -22,7 +22,7 @@ Interactive HTTP client. Java 17, no build tool; dependencies are vendored jars 
 | `CurlParser`, `Tokenizer` | curl-style input |
 | `Variables` | `{{name}}` substitution |
 | `Secrets` | AES-GCM for credential variables and headers |
-| `PostmanFormat`, `Assertion` | Import/export; response expectations |
+| `PostmanFormat`, `Assertion`, `Capture` | Import/export; expectations; values taken from responses |
 | `JsonFormatter`, `SimpleJsonEditor`, `UIManager` | JSON and terminal output |
 
 ## Rules

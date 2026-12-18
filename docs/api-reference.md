@@ -330,6 +330,9 @@ api edit <id>                        empty answers keep the current value
 api expect <id> status <code>
 api expect <id> contains <text>
 api expect <id> clear
+api capture <id> <variable> body <json.path>     e.g. data.items[0].id
+api capture <id> <variable> header <name>
+api capture <id> clear
 test <group>
 run <id> [-o <file>]
 export <group> <file>                will not overwrite

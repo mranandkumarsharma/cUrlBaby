@@ -9,6 +9,7 @@ A lightweight HTTP client with a colorful CLI for API testing.
 - Saved requests, organised in groups (SQLite)
 - Variables per environment (`{{base_url}}`, `{{token}}`)
 - Expectations, to run a group as an API test
+- Captured response values, such as a login token, for later requests
 - Postman collection import and export
 - Credentials encrypted at rest
 - One-shot mode for scripts
@@ -84,6 +85,17 @@ or an HTTP status of 400 or above.
 > api expect 1 contains "active"
 > test users
 ```
+
+To pass a value from one request to the next, capture it into a variable:
+
+```
+> api capture 1 token body data.token        # or: header X-Session
+> api capture 2 clear
+```
+
+Then use `{{token}}` in a later request. Captures happen on `run` and `test`,
+only when the request succeeds, and go into the active environment. `test` runs
+requests in name order, so name them `1-login`, `2-profile`, and so on.
 
 `./curlbaby.sh test users` exits with `1` if anything fails, so it works in CI.
 A request without expectations passes on any status below 400.
