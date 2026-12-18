@@ -1,335 +1,271 @@
 package com.curlbaby;
 
-import java.io.File;
-import java.sql.*;
-import java.util.*;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-public class ApiCollectionManager {
+/** Saved requests, grouped, in a SQLite database. */
+class ApiCollectionManager implements AutoCloseable {
 
-    private Map<String, List<String>> collections;
+    record Group(int id, String name, String description) {
+    }
+
+    record SavedRequest(int id, String name, ApiRequest request, String description) {
+    }
+
+    static class StorageException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        StorageException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    private interface Query<T> {
+        T run(PreparedStatement statement) throws SQLException;
+    }
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final Pattern LEGACY_HEADER = Pattern.compile("\"([^\"]*)\": \"(.*?)\"(?=, \"|}$)");
+
+    private final Path path;
     private Connection connection;
-    private static final String DB_NAME = "curlbaby.db";
 
-    public ApiCollectionManager() {
-        this.collections = new HashMap<>();
-        initializeDatabase();
+    ApiCollectionManager(Path path) {
+        this.path = path;
     }
 
-    private void initializeDatabase() {
-        try {
-            // Create database file in user directory if it doesn't exist
-            String userHome = System.getProperty("user.home");
-            String dbPath = userHome + File.separator + DB_NAME;
+    // Opened on first use, so plain HTTP commands work even if the database cannot.
+    private Connection connection() throws SQLException {
+        if (connection != null) {
+            return connection;
+        }
+        Connection opened = DriverManager.getConnection("jdbc:sqlite:" + path);
+        try (Statement statement = opened.createStatement()) {
+            statement.execute("PRAGMA foreign_keys = ON");
+            statement.execute("PRAGMA busy_timeout = 5000");
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS api_groups (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        name TEXT UNIQUE NOT NULL,
+                        description TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP)""");
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS api_requests (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        group_id INTEGER NOT NULL,
+                        name TEXT NOT NULL,
+                        method TEXT NOT NULL,
+                        url TEXT NOT NULL,
+                        headers TEXT,
+                        body TEXT,
+                        description TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                        FOREIGN KEY (group_id) REFERENCES api_groups(id) ON DELETE CASCADE)""");
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS variables (
+                        environment TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        value TEXT NOT NULL,
+                        PRIMARY KEY (environment, name))""");
+            statement.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+            Console.restrictToOwner(path); // saved headers may hold credentials
+        } catch (SQLException | IOException e) {
+            opened.close();
+            throw new SQLException(e.getMessage(), e);
+        }
+        connection = opened;
+        return opened;
+    }
 
-            connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
-            createTables();
+    private <T> T query(String sql, Query<T> query, Object... parameters) {
+        try (PreparedStatement statement = connection().prepareStatement(sql)) {
+            for (int i = 0; i < parameters.length; i++) {
+                statement.setObject(i + 1, parameters[i]);
+            }
+            return query.run(statement);
         } catch (SQLException e) {
-            System.err.println("Error initializing database: " + e.getMessage());
-            // Fallback to in-memory operations
+            throw new StorageException("Database error: " + e.getMessage(), e);
         }
     }
 
-    private void createTables() throws SQLException {
-        String createGroupsTable = """
-            CREATE TABLE IF NOT EXISTS api_groups (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT UNIQUE NOT NULL,
-                description TEXT,
-                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-            )
-        """;
-
-        String createRequestsTable = """
-            CREATE TABLE IF NOT EXISTS api_requests (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                group_id INTEGER NOT NULL,
-                name TEXT NOT NULL,
-                method TEXT NOT NULL,
-                url TEXT NOT NULL,
-                headers TEXT,
-                body TEXT,
-                description TEXT,
-                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (group_id) REFERENCES api_groups(id) ON DELETE CASCADE
-            )
-        """;
-
-        try (Statement stmt = connection.createStatement()) {
-            stmt.execute(createGroupsTable);
-            stmt.execute(createRequestsTable);
-        }
+    private int update(String sql, Object... parameters) {
+        return query(sql, PreparedStatement::executeUpdate, parameters);
     }
 
-    // Legacy collection methods (for backward compatibility)
-    public void addCollection(String name) {
-        collections.put(name, new ArrayList<>());
-    }
-
-    public void listCollections() {
-        if (collections.isEmpty()) {
-            System.out.println("No collections available");
-            return;
-        }
-
-        for (String name : collections.keySet()) {
-            List<String> requests = collections.get(name);
-            System.out.printf("📁 %s (%d requests)\n", name, requests.size());
-        }
-    }
-
-    public void runCollection(String name) {
-        List<String> requests = collections.get(name);
-        if (requests == null) {
-            System.out.println("❌ Collection not found: " + name);
-            return;
-        }
-
-        System.out.println("🚀 Running collection: " + name);
-        for (String request : requests) {
-            System.out.println("Executing: " + request);
-            // Execute each request
-        }
-    }
-
-    public void deleteCollection(String name) {
-        if (collections.remove(name) == null) {
-            System.out.println("❌ Collection not found: " + name);
-        }
-    }
-
-    public int getCollectionCount() {
-        return collections.size() + getAllGroups().size();
-    }
-
-    public void addRequestToCollection(String collectionName, String request) {
-        List<String> requests = collections.get(collectionName);
-        if (requests != null) {
-            requests.add(request);
-        }
-    }
-
-    // API Group methods
-    public boolean createGroup(String name, String description) {
-        if (connection == null) {
-            return false;
-        }
-
-        String sql = "INSERT INTO api_groups (name, description) VALUES (?, ?)";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setString(1, name);
-            pstmt.setString(2, description);
-            pstmt.executeUpdate();
-            return true;
-        } catch (SQLException e) {
-            System.err.println("Error creating group: " + e.getMessage());
-            return false;
-        }
-    }
-
-    public List<Map<String, Object>> getAllGroups() {
-        List<Map<String, Object>> groups = new ArrayList<>();
-        if (connection == null) {
+    private List<Group> groups(String where, Object... parameters) {
+        return query("SELECT id, name, description FROM api_groups " + where + " ORDER BY name", s -> {
+            List<Group> groups = new ArrayList<>();
+            try (ResultSet rs = s.executeQuery()) {
+                while (rs.next()) {
+                    groups.add(new Group(rs.getInt(1), rs.getString(2), rs.getString(3)));
+                }
+            }
             return groups;
-        }
+        }, parameters);
+    }
 
-        String sql = "SELECT id, name, description, created_at FROM api_groups ORDER BY name";
-        try (Statement stmt = connection.createStatement(); ResultSet rs = stmt.executeQuery(sql)) {
+    List<Group> allGroups() {
+        return groups("");
+    }
 
-            while (rs.next()) {
-                Map<String, Object> group = new HashMap<>();
-                group.put("id", rs.getInt("id"));
-                group.put("name", rs.getString("name"));
-                group.put("description", rs.getString("description"));
-                group.put("created_at", rs.getString("created_at"));
-                groups.add(group);
+    /** Looks up a group by numeric ID, then by name. */
+    Optional<Group> findGroup(String idOrName) {
+        if (idOrName.matches("\\d{1,9}")) {
+            Optional<Group> byId = groups("WHERE id = ?", Integer.parseInt(idOrName)).stream().findFirst();
+            if (byId.isPresent()) {
+                return byId;
             }
-        } catch (SQLException e) {
-            System.err.println("Error fetching groups: " + e.getMessage());
         }
-
-        return groups;
+        return groups("WHERE name = ?", idOrName).stream().findFirst();
     }
 
-    public Map<String, Object> getGroupById(int id) {
-        if (connection == null) {
-            return null;
+    Group createGroup(String name, String description) {
+        if (name.isBlank()) {
+            throw new IllegalArgumentException("Group name cannot be empty");
         }
+        if (!groups("WHERE name = ?", name).isEmpty()) {
+            throw new IllegalArgumentException("Group already exists: " + name);
+        }
+        update("INSERT INTO api_groups (name, description) VALUES (?, ?)", name, description);
+        return groups("WHERE name = ?", name).get(0);
+    }
 
-        String sql = "SELECT id, name, description, created_at FROM api_groups WHERE id = ?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setInt(1, id);
-            ResultSet rs = pstmt.executeQuery();
+    boolean renameGroup(int id, String newName) {
+        return update("UPDATE api_groups SET name = ? WHERE id = ?", newName, id) > 0;
+    }
 
-            if (rs.next()) {
-                Map<String, Object> group = new HashMap<>();
-                group.put("id", rs.getInt("id"));
-                group.put("name", rs.getString("name"));
-                group.put("description", rs.getString("description"));
-                group.put("created_at", rs.getString("created_at"));
-                return group;
+    /** Also deletes the group's requests. */
+    boolean deleteGroup(int id) {
+        return update("DELETE FROM api_groups WHERE id = ?", id) > 0;
+    }
+
+    void saveRequest(int groupId, String name, ApiRequest request, String description) {
+        String headers;
+        try {
+            headers = MAPPER.writeValueAsString(request.headers());
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+        update("INSERT INTO api_requests (group_id, name, method, url, headers, body, description) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                groupId, name, request.method(), request.url(), headers, request.body(), description);
+    }
+
+    private List<SavedRequest> requests(String where, Object... parameters) {
+        String sql = "SELECT id, name, method, url, headers, body, description FROM api_requests "
+                + where + " ORDER BY name";
+        return query(sql, s -> {
+            List<SavedRequest> requests = new ArrayList<>();
+            try (ResultSet rs = s.executeQuery()) {
+                while (rs.next()) {
+                    ApiRequest request = new ApiRequest(rs.getString(3), rs.getString(4),
+                            parseHeaders(rs.getString(5)), rs.getString(6));
+                    requests.add(new SavedRequest(rs.getInt(1), rs.getString(2), request, rs.getString(7)));
+                }
             }
-        } catch (SQLException e) {
-            System.err.println("Error fetching group: " + e.getMessage());
-        }
-
-        return null;
-    }
-
-    public Integer getGroupIdByName(String name) {
-        if (connection == null) {
-            return null;
-        }
-
-        String sql = "SELECT id FROM api_groups WHERE name = ?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setString(1, name);
-            ResultSet rs = pstmt.executeQuery();
-
-            if (rs.next()) {
-                return rs.getInt("id");
-            }
-        } catch (SQLException e) {
-            System.err.println("Error fetching group ID: " + e.getMessage());
-        }
-
-        return null;
-    }
-
-    public boolean renameGroup(int id, String newName) {
-        if (connection == null) {
-            return false;
-        }
-
-        String sql = "UPDATE api_groups SET name = ? WHERE id = ?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setString(1, newName);
-            pstmt.setInt(2, id);
-            int rowsAffected = pstmt.executeUpdate();
-            return rowsAffected > 0;
-        } catch (SQLException e) {
-            System.err.println("Error renaming group: " + e.getMessage());
-            return false;
-        }
-    }
-
-    public boolean deleteGroup(int id) {
-        if (connection == null) {
-            return false;
-        }
-
-        String sql = "DELETE FROM api_groups WHERE id = ?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setInt(1, id);
-            int rowsAffected = pstmt.executeUpdate();
-            return rowsAffected > 0;
-        } catch (SQLException e) {
-            System.err.println("Error deleting group: " + e.getMessage());
-            return false;
-        }
-    }
-
-    // API Request methods
-    public boolean saveRequest(int groupId, String name, String method, String url,
-            String headers, String body, String description) {
-        if (connection == null) {
-            return false;
-        }
-
-        String sql = "INSERT INTO api_requests (group_id, name, method, url, headers, body, description) VALUES (?, ?, ?, ?, ?, ?, ?)";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setInt(1, groupId);
-            pstmt.setString(2, name);
-            pstmt.setString(3, method);
-            pstmt.setString(4, url);
-            pstmt.setString(5, headers);
-            pstmt.setString(6, body);
-            pstmt.setString(7, description);
-            pstmt.executeUpdate();
-            return true;
-        } catch (SQLException e) {
-            System.err.println("Error saving request: " + e.getMessage());
-            return false;
-        }
-    }
-
-    public List<Map<String, Object>> getRequestsByGroupId(int groupId) {
-        List<Map<String, Object>> requests = new ArrayList<>();
-        if (connection == null) {
             return requests;
-        }
+        }, parameters);
+    }
 
-        String sql = "SELECT id, name, method, url, headers, body, description, created_at FROM api_requests WHERE group_id = ? ORDER BY name";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setInt(1, groupId);
-            ResultSet rs = pstmt.executeQuery();
+    List<SavedRequest> requestsIn(int groupId) {
+        return requests("WHERE group_id = ?", groupId);
+    }
 
-            while (rs.next()) {
-                Map<String, Object> request = new HashMap<>();
-                request.put("id", rs.getInt("id"));
-                request.put("group_id", groupId);
-                request.put("name", rs.getString("name"));
-                request.put("method", rs.getString("method"));
-                request.put("url", rs.getString("url"));
-                request.put("headers", rs.getString("headers"));
-                request.put("body", rs.getString("body"));
-                request.put("description", rs.getString("description"));
-                request.put("created_at", rs.getString("created_at"));
-                requests.add(request);
+    Optional<SavedRequest> findRequest(int id) {
+        return requests("WHERE id = ?", id).stream().findFirst();
+    }
+
+    boolean deleteRequest(int id) {
+        return update("DELETE FROM api_requests WHERE id = ?", id) > 0;
+    }
+
+    String activeEnvironment() {
+        return query("SELECT value FROM settings WHERE key = 'environment'", s -> {
+            try (ResultSet rs = s.executeQuery()) {
+                return rs.next() ? rs.getString(1) : "default";
             }
-        } catch (SQLException e) {
-            System.err.println("Error fetching requests: " + e.getMessage());
-        }
-
-        return requests;
+        });
     }
 
-    public Map<String, Object> getRequestById(int id) {
-        if (connection == null) {
-            return null;
-        }
+    void useEnvironment(String environment) {
+        update("INSERT OR REPLACE INTO settings (key, value) VALUES ('environment', ?)", environment);
+    }
 
-        String sql = "SELECT id, group_id, name, method, url, headers, body, description, created_at FROM api_requests WHERE id = ?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setInt(1, id);
-            ResultSet rs = pstmt.executeQuery();
-
-            if (rs.next()) {
-                Map<String, Object> request = new HashMap<>();
-                request.put("id", rs.getInt("id"));
-                request.put("group_id", rs.getInt("group_id"));
-                request.put("name", rs.getString("name"));
-                request.put("method", rs.getString("method"));
-                request.put("url", rs.getString("url"));
-                request.put("headers", rs.getString("headers"));
-                request.put("body", rs.getString("body"));
-                request.put("description", rs.getString("description"));
-                request.put("created_at", rs.getString("created_at"));
-                return request;
+    /** Environments that hold variables, plus the active one. */
+    List<String> environments() {
+        List<String> names = query("SELECT DISTINCT environment FROM variables", s -> {
+            List<String> found = new ArrayList<>();
+            try (ResultSet rs = s.executeQuery()) {
+                while (rs.next()) {
+                    found.add(rs.getString(1));
+                }
             }
-        } catch (SQLException e) {
-            System.err.println("Error fetching request: " + e.getMessage());
+            return found;
+        });
+        String active = activeEnvironment();
+        if (!names.contains(active)) {
+            names.add(active);
         }
-
-        return null;
+        names.sort(null);
+        return names;
     }
 
-    public boolean deleteRequest(int id) {
-        if (connection == null) {
-            return false;
-        }
+    Map<String, String> variables(String environment) {
+        return query("SELECT name, value FROM variables WHERE environment = ? ORDER BY name", s -> {
+            Map<String, String> found = new LinkedHashMap<>();
+            try (ResultSet rs = s.executeQuery()) {
+                while (rs.next()) {
+                    found.put(rs.getString(1), rs.getString(2));
+                }
+            }
+            return found;
+        }, environment);
+    }
 
-        String sql = "DELETE FROM api_requests WHERE id = ?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setInt(1, id);
-            int rowsAffected = pstmt.executeUpdate();
-            return rowsAffected > 0;
-        } catch (SQLException e) {
-            System.err.println("Error deleting request: " + e.getMessage());
-            return false;
+    void setVariable(String environment, String name, String value) {
+        update("INSERT OR REPLACE INTO variables (environment, name, value) VALUES (?, ?, ?)",
+                environment, name, value);
+    }
+
+    boolean unsetVariable(String environment, String name) {
+        return update("DELETE FROM variables WHERE environment = ? AND name = ?", environment, name) > 0;
+    }
+
+    static Map<String, String> parseHeaders(String stored) {
+        if (stored == null || stored.isBlank()) {
+            return Map.of();
+        }
+        try {
+            return MAPPER.readValue(stored, new TypeReference<LinkedHashMap<String, String>>() {
+            });
+        } catch (JsonProcessingException e) {
+            // Early versions wrote quotes inside values without escaping them.
+            Map<String, String> headers = new LinkedHashMap<>();
+            Matcher matcher = LEGACY_HEADER.matcher(stored);
+            while (matcher.find()) {
+                headers.put(matcher.group(1), matcher.group(2));
+            }
+            return headers;
         }
     }
 
-    // Cleanup method
+    @Override
     public void close() {
         if (connection != null) {
             try {
@@ -337,6 +273,7 @@ public class ApiCollectionManager {
             } catch (SQLException e) {
                 System.err.println("Error closing database: " + e.getMessage());
             }
+            connection = null;
         }
     }
 }

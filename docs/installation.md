@@ -8,7 +8,7 @@
 
 Before you can rock the cUrlBaby, you'll need:
 
-- Java 8 or higher (JDK or JRE)
+- A JDK, version 17 or newer (the app is compiled on first run)
 - Basic terminal skills
 - A desire to make API calls look fabulous
 
@@ -20,10 +20,10 @@ This is for the impatient devs who just want to get things running ASAP!
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/curlbaby.git
+git clone https://github.com/mranandkumarsharma/cUrlBaby.git
 
 # Enter the project directory
-cd curlbaby
+cd cUrlBaby
 
 # Make the script executable
 chmod +x curlbaby.sh
@@ -40,12 +40,12 @@ For those who like to understand what they're installing:
 
 1. **Download the Source**:
    ```bash
-   git clone https://github.com/yourusername/curlbaby.git
+   git clone https://github.com/mranandkumarsharma/cUrlBaby.git
    ```
 
 2. **Review the Code** (optional, but hey, security matters):
    ```bash
-   cd curlbaby
+   cd cUrlBaby
    # Take a look at what you're about to run
    cat curlbaby.sh
    ```
@@ -89,14 +89,9 @@ You have a couple of options:
    - Clone the repository
    - Run the bash script like on Linux/macOS
 
-3. **Using PowerShell**:
-   - You'll need to modify the execution slightly:
+3. **Using PowerShell or cmd**:
    ```powershell
-   # Navigate to directory
-   cd path\to\curlbaby
-   
-   # Run Java directly (may need to adjust)
-   java -cp "target\classes;lib\*" com.curlbaby.CurlBabyApp
+   .\curlbaby.bat
    ```
 
 ![Windows users trying to run bash scripts](https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExcjRhbmhuY2J6NHRjaDJheGZsaGIxYWN5ZnkwY2Fnc2I0c3VlZHQyeiZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/DHqth0FVuWCcM/giphy.gif)
@@ -137,9 +132,9 @@ If you see a nicely formatted JSON response, you're all set!
 
 If you see `Error: Java is not installed or not in PATH`:
 
-1. Install Java (JRE 8 or later)
+1. Install a JDK, version 17 or newer
 2. Make sure Java is in your PATH
-3. Verify with `java -version`
+3. Verify with `javac -version`
 
 ### Permission Denied
 
@@ -165,6 +160,5 @@ Now that you've got cUrlBaby installed:
 
 - [Check out the examples](examples.md)
 - [Learn about all the commands](api-reference.md)
-- [Setup API Groups for your project](api-groups.md)
 
 Happy API Testing!

@@ -1,143 +1,89 @@
 # cUrlBaby 🍼
 
-A lightweight HTTP client with a colorful CLI interface for API testing - making API calls as simple as child's play!
+A lightweight HTTP client with a colorful CLI for API testing.
 
-## Featuress
+## Features
 
-- 🚀 HTTP request execution (GET, POST, PUT, DELETE)
-- 🎨 Beautiful command-line interface with colors
-- 📋 Response headers display
-- 🔍 JSON response formatting
-- 🛡️ Error handling
-- 📁 API Group Management
-- 📝 Command history with navigation
+- GET, POST, PUT, PATCH, DELETE and a subset of `curl` syntax
+- JSON formatting, validation and editing in your own editor
+- Saved requests, organised in groups (SQLite)
+- Variables per environment (`{{base_url}}`, `{{token}}`)
+- One-shot mode for scripts
+- Line editing and arrow-key history
 
-## Quick Start
+## Quick start
 
-### Installation
-
-1. Clone this repository:
-
-   ```bash
-   git clone https://github.com/yourusername/curlbaby.git
-   cd curlbaby
-   ```
-
-2. Make the script executable:
-
-   ```bash
-   chmod +x curlbaby.sh
-   ```
-
-3. Run cUrlBaby:
-   ```bash
-   ./curlbaby.sh
-   ```
-
-### Example Usage
+Needs a JDK, version 17 or newer.
 
 ```bash
+git clone https://github.com/mranandkumarsharma/cUrlBaby.git
+cd cUrlBaby
+./curlbaby.sh          # Windows: curlbaby.bat
+```
+
+```
 > get jsonplaceholder.typicode.com/users/1
-
-🔄 Executing GET request to http://jsonplaceholder.typicode.com/users/1
-
-📊 Status: 200 OK
-
-📋 Response Headers:
-  Cache-Control: max-age=43200
-  Content-Type: application/json; charset=utf-8
-  ... (more headers)
-
-📄 Response Body:
-{
-  "id": 1,
-  "name": "Leanne Graham",
-  "username": "Bret",
-  "email": "Sincere@april.biz",
-  ...
-}
+> curl -H "Accept: application/json" https://jsonplaceholder.typicode.com/posts/1
+> help
 ```
 
-## Available Commands
+A URL without a scheme is sent over `http://`.
 
-### Basic Commands
+## Commands
 
-- `help` - Display help information
-- `exit` - Exit the application
+| Command | Purpose |
+|---|---|
+| `get` / `delete <url>` | Send a request |
+| `post` / `put` / `patch <url>` | Send a request with an interactive body |
+| `curl [options] <url>` | curl-style request |
+| `json format\|compact\|validate\|edit <json>` | Work with JSON |
+| `group create\|list\|show\|rename\|delete` | Manage groups |
+| `api save\|list\|show\|delete`, `run <id>` | Manage and run saved requests |
+| `env [list\|use <name>]` | Switch environment |
+| `var [list\|set\|unset]` | Manage variables in the environment |
+| `set timeout\|headers` | Settings for this session |
+| `history [clear]`, `status`, `help`, `exit` | Utility |
 
-### Request Commands
+More in the [API reference](docs/api-reference.md), [examples](docs/examples.md)
+and [installation guide](docs/installation.md).
 
-- `get <url>` - Execute a GET request to the specified URL
-- `post <url>` - Execute a POST request with interactive body editor
-- `put <url>` - Execute a PUT request with interactive body editor
-- `delete <url>` - Execute a DELETE request to the specified URL
-
-### API Group Management Commands
-
-- `group create <name>` - Create a new API group
-- `group list` - List all API groups
-- `group show <id|name>` - Show details of a specific group
-- `group rename <id> <new_name>` - Rename a group
-- `group delete <id>` - Delete a group
-
-### API Request Management Commands
-
-- `api save <group_id|group_name> <name>` - Save current or new API request to a group
-- `api list <group_id|group_name>` - List all APIs in a group
-- `api show <id>` - Show details of a specific API request
-- `api delete <id>` - Delete an API request
-- `run <id>` - Execute a saved API request
-
-### History Commands
-
-- `history` - Display command history
-- `history clear` - Clear command history
-
-## JSON Editor Commands
-
-When using the JSON editor for request bodies:
-
-- `:h` - Help
-- `:p` - Preview current JSON
-- `:l` - List all lines with numbers
-- `:e <line>` - Edit specific line number
-- `:d <line>` - Delete specific line number
-- `:i <line>` - Insert at specific line number
-- `:c` - Clear all content
-- `:f` - Format JSON
-- `:s` - Save and exit
-- `:q` - Quit without saving
-- `:paste` - Enter paste mode (end with a line containing only '.')
-
-## Directory Structure
+## Variables
 
 ```
-curlbaby/
-├── curlbaby.sh
-├── README.md
-└── src/
-    └── main/
-        └── java/
-            └── com/
-                └── curlbaby/
-                    ├── ApiCollectionCommands.java
-                    ├── ApiCollectionManager.java
-                    ├── CommandHistoryDatabase.java
-                    ├── CommandProcessor.java
-                    ├── CommandHistory.java
-                    ├── ConsoleReader.java
-                    ├── CurlBabyApp.java
-                    ├── HttpRequestHandler.java
-                    ├── JsonFormatter.java
-                    ├── SimpleJsonEditor.java
-                    ├── TerminalInputHandler.java
-                    └── UIManager.java
+> env use local
+> var set base_url http://localhost:8080
+> get {{base_url}}/users
 ```
 
-## Contributing
+Placeholders work in URLs, headers and bodies. Saved requests keep them, so the
+same request runs against whichever environment is active. Values whose names
+contain `token`, `key`, `secret`, `password` or `auth` are masked in `var list`.
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+## Scripting
 
-## License
+Pass a command as arguments to run it once. The response body goes to standard
+output and everything else to standard error. The exit code is `1` on an error
+or an HTTP status of 400 or above.
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+```bash
+./curlbaby.sh get https://api.github.com/zen
+./curlbaby.sh run 3 > response.json
+./curlbaby.sh curl -H "Authorization: Bearer {{token}}" '{{base_url}}/me'
+```
+
+## Your data
+
+Saved requests live in `~/curlbaby.db` and command history in
+`~/.curlbaby_history`. Both may contain credentials; they are not encrypted,
+and are made readable only by you on macOS and Linux. Set `NO_COLOR` to turn
+colors off.
+
+## Development
+
+```bash
+./build.sh   # compile into bin/
+./test.sh    # build and run JUnit tests (downloads the runner on first use)
+```
+
+Libraries are vendored in `lib/`: JLine (BSD), Jackson (Apache 2.0),
+SQLite JDBC (Apache 2.0) and SLF4J (MIT).

@@ -1,434 +1,184 @@
 package com.curlbaby;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.util.HashMap;
+import java.io.InputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Scanner;
+import java.util.TreeMap;
 
-public class HttpRequestHandler {
+class HttpRequestHandler {
 
-    private final UIManager uiManager;
-    private final JsonFormatter jsonFormatter;
-    private final Scanner scanner;
-    private final ApiCollectionManager apiCollectionManager;
-    private Request lastExecutedRequest; // Store the last executed request
-
-    private int timeout = 30000; // 30 seconds default
-    private Map<String, String> defaultHeaders = new HashMap<>();
-
-    // Constructor for CommandProcessor (without UIManager)
-    public HttpRequestHandler() {
-        this.uiManager = new UIManager();
-        this.jsonFormatter = new JsonFormatter();
-        this.scanner = new Scanner(System.in);
-        this.apiCollectionManager = new ApiCollectionManager();
+    record Response(int status, Map<String, List<String>> headers, String body) {
     }
 
-    // Constructor for other classes (with UIManager)
-    public HttpRequestHandler(UIManager uiManager) {
-        this.uiManager = uiManager;
-        this.jsonFormatter = new JsonFormatter();
-        this.scanner = new Scanner(System.in);
-        this.apiCollectionManager = new ApiCollectionManager();
+    private static final int MAX_BODY_BYTES = 10 * 1024 * 1024;
+    private static final int MAX_REDIRECTS = 10;
+
+    private final UIManager ui;
+    private final JsonFormatter json = new JsonFormatter();
+    // Redirects are followed here so that credentials never reach another origin.
+    private final HttpClient client = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .connectTimeout(Duration.ofSeconds(30))
+            .build();
+    private final Map<String, String> defaultHeaders = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    private Duration timeout = Duration.ofSeconds(30);
+    private final Variables variables;
+
+    HttpRequestHandler(UIManager ui, Variables variables) {
+        this.ui = ui;
+        this.variables = variables;
     }
 
-    public void executeGetRequest(String urlString) {
-        Request request = new Request("GET", urlString);
-        executeRequest(request);
+    void setTimeout(int seconds) {
+        if (seconds <= 0) {
+            throw new IllegalArgumentException("Timeout must be a positive number of seconds");
+        }
+        timeout = Duration.ofSeconds(seconds);
     }
 
-    public void executePostRequest(String urlString) {
-        Request request = new Request("POST", urlString);
-
-        uiManager.displayInfo("Content-Type (default: application/json):");
-        String contentType = scanner.nextLine().trim();
-        if (contentType.isEmpty()) {
-            contentType = "application/json";
-        }
-        request.addHeader("Content-Type", contentType);
-
-        uiManager.displayInfo("Request body (enter 'json' for JSON editor, or type directly):");
-        String bodyInput = scanner.nextLine().trim();
-
-        if (bodyInput.equalsIgnoreCase("json")) {
-            SimpleJsonEditor editor = new SimpleJsonEditor();
-            String jsonBody = editor.editJson("{}");
-            request.setBody(jsonBody);
-        } else if (!bodyInput.isEmpty()) {
-            request.setBody(bodyInput);
-        }
-
-        boolean addingHeaders = true;
-        while (addingHeaders) {
-            uiManager.displayInfo("Add header? (y/n):");
-            String addHeader = scanner.nextLine().trim().toLowerCase();
-            if (addHeader.equals("y")) {
-                uiManager.displayInfo("Header name:");
-                String headerName = scanner.nextLine().trim();
-                uiManager.displayInfo("Header value:");
-                String headerValue = scanner.nextLine().trim();
-                request.addHeader(headerName, headerValue);
-            } else {
-                addingHeaders = false;
-            }
-        }
-
-        executeRequest(request);
-    }
-
-    public void executePutRequest(String urlString) {
-        Request request = new Request("PUT", urlString);
-
-        uiManager.displayInfo("PUT request follows the same flow as POST");
-
-        uiManager.displayInfo("Content-Type (default: application/json):");
-        String contentType = scanner.nextLine().trim();
-        if (contentType.isEmpty()) {
-            contentType = "application/json";
-        }
-        request.addHeader("Content-Type", contentType);
-
-        uiManager.displayInfo("Request body (enter 'json' for JSON editor, or type directly):");
-        String bodyInput = scanner.nextLine().trim();
-
-        if (bodyInput.equalsIgnoreCase("json")) {
-            SimpleJsonEditor editor = new SimpleJsonEditor();
-            String jsonBody = editor.editJson("{}");
-            request.setBody(jsonBody);
-        } else if (!bodyInput.isEmpty()) {
-            request.setBody(bodyInput);
-        }
-
-        boolean addingHeaders = true;
-        while (addingHeaders) {
-            uiManager.displayInfo("Add header? (y/n):");
-            String addHeader = scanner.nextLine().trim().toLowerCase();
-            if (addHeader.equals("y")) {
-                uiManager.displayInfo("Header name:");
-                String headerName = scanner.nextLine().trim();
-                uiManager.displayInfo("Header value:");
-                String headerValue = scanner.nextLine().trim();
-                request.addHeader(headerName, headerValue);
-            } else {
-                addingHeaders = false;
-            }
-        }
-
-        executeRequest(request);
-    }
-
-    public void executeDeleteRequest(String urlString) {
-        Request request = new Request("DELETE", urlString);
-        executeRequest(request);
-    }
-
-    public void executeRequest(Request request) {
-        HttpURLConnection connection = null;
-        try {
-            String urlString = request.getUrl();
-            if (!urlString.startsWith("http://") && !urlString.startsWith("https://")) {
-                urlString = "http://" + urlString;
-                request.setUrl(urlString);
-            }
-
-            uiManager.displayInfo("🚀 Executing: [" + request.getMethod().toUpperCase() + "] " + urlString);
-
-            URL url = new URL(urlString);
-            connection = (HttpURLConnection) url.openConnection();
-            connection.setRequestMethod(request.getMethod());
-            connection.setConnectTimeout(timeout);
-            connection.setReadTimeout(timeout);
-
-            // Add default headers
-            for (Map.Entry<String, String> header : defaultHeaders.entrySet()) {
-                connection.setRequestProperty(header.getKey(), header.getValue());
-            }
-
-            // Add request-specific headers
-            for (Map.Entry<String, String> header : request.getHeaders().entrySet()) {
-                connection.setRequestProperty(header.getKey(), header.getValue());
-            }
-
-            if (request.getMethod().equals("POST") || request.getMethod().equals("PUT")) {
-                connection.setDoOutput(true);
-                if (request.getBody() != null && !request.getBody().isEmpty()) {
-                    try (OutputStream os = connection.getOutputStream()) {
-                        byte[] input = request.getBody().getBytes("utf-8");
-                        os.write(input, 0, input.length);
-                    }
-                }
-            }
-
-            int status = connection.getResponseCode();
-            uiManager.displayInfo("📊 Status: " + status + " " + connection.getResponseMessage());
-
-            System.out.println("\n📋 Request Details:");
-            System.out.println("  Method: " + request.getMethod());
-            System.out.println("  URL: " + request.getUrl());
-
-            for (Map.Entry<String, String> header : request.getHeaders().entrySet()) {
-                System.out.println("  Header: " + header.getKey() + ": " + header.getValue());
-            }
-
-            if (request.getBody() != null && !request.getBody().isEmpty()) {
-                System.out.println("\n📄 Request Body:");
-                if (request.getBody().trim().startsWith("{") || request.getBody().trim().startsWith("[")) {
-                    try {
-                        System.out.println(jsonFormatter.formatJson(request.getBody()));
-                    } catch (Exception e) {
-                        System.out.println(request.getBody());
-                    }
-                } else {
-                    System.out.println(request.getBody());
-                }
-            }
-
-            System.out.println("\n📨 Response Headers:");
-            // Fixed: Replace lambda with traditional for loop for Java 8 compatibility
-            for (Map.Entry<String, List<String>> header : connection.getHeaderFields().entrySet()) {
-                if (header.getKey() != null) {
-                    System.out.println("  " + header.getKey() + ": " + String.join(", ", header.getValue()));
-                }
-            }
-
-            BufferedReader reader;
-            if (status > 299) {
-                reader = new BufferedReader(new InputStreamReader(connection.getErrorStream()));
-            } else {
-                reader = new BufferedReader(new InputStreamReader(connection.getInputStream()));
-            }
-
-            System.out.println("\n📄 Response Body:");
-            String line;
-            StringBuilder responseContent = new StringBuilder();
-            while ((line = reader.readLine()) != null) {
-                responseContent.append(line);
-            }
-            reader.close();
-
-            String response = responseContent.toString();
-            if (response.trim().startsWith("{") || response.trim().startsWith("[")) {
-                try {
-                    String formatted = jsonFormatter.formatJson(response);
-                    System.out.println(formatted);
-                } catch (Exception e) {
-                    System.out.println(response);
-                }
-            } else {
-                System.out.println(response);
-            }
-
-            // Store the last executed request
-            lastExecutedRequest = request;
-
-            // After successful execution, offer to save the request
-            offerToSaveRequest();
-
-        } catch (IOException e) {
-            uiManager.displayError("Error: " + e.getMessage());
-        } finally {
-            if (connection != null) {
-                connection.disconnect();
-            }
-        }
-    }
-
-    private void offerToSaveRequest() {
-        if (lastExecutedRequest == null) {
+    /** Accepts {@code Name:value,Other:value}, or {@code none} to clear. */
+    void setDefaultHeaders(String headers) {
+        if (headers.equalsIgnoreCase("none")) {
+            defaultHeaders.clear();
             return;
         }
-
-        uiManager.displayInfo("Would you like to save this request? (y/n):");
-        String saveResponse = scanner.nextLine().trim().toLowerCase();
-
-        if (saveResponse.equals("y") || saveResponse.equals("yes")) {
-            // Get the request name
-            uiManager.displayInfo("Enter a name for this request:");
-            String requestName = scanner.nextLine().trim();
-            if (requestName.isEmpty()) {
-                uiManager.displayError("Request name cannot be empty");
-                return;
+        Map<String, String> parsed = new LinkedHashMap<>();
+        // Split only before "name:", so that values may contain commas.
+        for (String pair : headers.split(",(?=\\s*[A-Za-z0-9-]+\\s*:)")) {
+            int colon = pair.indexOf(':');
+            if (colon <= 0) {
+                throw new IllegalArgumentException("Invalid header: " + pair);
             }
+            parsed.put(pair.substring(0, colon).trim(), pair.substring(colon + 1).trim());
+        }
+        defaultHeaders.putAll(parsed);
+    }
 
-            // Fetch all groups and display them
-            List<Map<String, Object>> groups = apiCollectionManager.getAllGroups();
-            if (groups.isEmpty()) {
-                uiManager.displayInfo("No existing API groups. Creating a new one.");
-                createGroupAndSaveRequest(requestName);
-                return;
+    /** Adds the default scheme and escapes characters that URIs do not allow. */
+    static URI toUri(String url) {
+        String full = url.contains("://") ? url : "http://" + url;
+        StringBuilder escaped = new StringBuilder();
+        for (byte b : full.getBytes(StandardCharsets.UTF_8)) {
+            if (b <= 32 || b == 127 || "\"<>\\^`{|}".indexOf(b) >= 0) {
+                escaped.append(String.format("%%%02X", b & 0xFF));
+            } else {
+                escaped.append((char) b);
             }
+        }
+        URI uri = URI.create(escaped.toString());
+        String scheme = uri.getScheme().toLowerCase();
+        if (!(scheme.equals("http") || scheme.equals("https")) || uri.getHost() == null) {
+            throw new IllegalArgumentException("Not a valid http(s) URL: " + url);
+        }
+        return uri;
+    }
 
-            // Display groups
-            uiManager.displayInfo("Select a group or create a new one:");
-            int counter = 1;
-            for (Map<String, Object> group : groups) {
-                System.out.printf("  %d. %s\n", counter++, group.get("name"));
+    Response send(ApiRequest request, boolean followRedirects) throws IOException, InterruptedException {
+        Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        headers.put("User-Agent", "cUrlBaby/1.0");
+        headers.putAll(defaultHeaders);
+        headers.putAll(request.headers());
+
+        URI uri = toUri(request.url());
+        String method = request.method().toUpperCase();
+        String body = request.body();
+        for (int hop = 0;; hop++) {
+            HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
+                    .timeout(timeout)
+                    .method(method, body == null
+                            ? HttpRequest.BodyPublishers.noBody()
+                            : HttpRequest.BodyPublishers.ofString(body));
+            headers.forEach(builder::header);
+
+            HttpResponse<InputStream> response =
+                    client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+            int status = response.statusCode();
+            String location = response.headers().firstValue("location").orElse(null);
+            boolean redirect = location != null
+                    && (status == 301 || status == 302 || status == 303 || status == 307 || status == 308);
+
+            try (InputStream in = response.body()) {
+                if (!followRedirects || !redirect || hop == MAX_REDIRECTS) {
+                    return new Response(status, response.headers().map(), read(in, response));
+                }
             }
-            System.out.printf("  %d. Create new group\n", counter);
+            URI target = toUri(uri.resolve(location).toString());
+            if (!sameOrigin(uri, target)) {
+                headers.remove("Authorization");
+                headers.remove("Cookie");
+                headers.remove("Proxy-Authorization");
+            }
+            if ((status == 303 && !method.equals("HEAD"))
+                    || ((status == 301 || status == 302) && method.equals("POST"))) {
+                method = "GET";
+                body = null;
+                headers.remove("Content-Type");
+            }
+            uri = target;
+        }
+    }
 
-            // Get user selection
-            uiManager.displayInfo("Enter your choice (1-" + counter + "):");
-            int choice;
+    private static boolean sameOrigin(URI a, URI b) {
+        return a.getScheme().equalsIgnoreCase(b.getScheme())
+                && a.getHost().equalsIgnoreCase(b.getHost())
+                && a.getPort() == b.getPort();
+    }
+
+    private static String read(InputStream in, HttpResponse<?> response) throws IOException {
+        byte[] bytes = in.readNBytes(MAX_BODY_BYTES);
+        Charset charset = StandardCharsets.UTF_8;
+        String type = response.headers().firstValue("content-type").orElse("");
+        int at = type.toLowerCase().indexOf("charset=");
+        if (at >= 0) {
             try {
-                choice = Integer.parseInt(scanner.nextLine().trim());
-                if (choice < 1 || choice > counter) {
-                    uiManager.displayError("Invalid choice");
-                    return;
+                charset = Charset.forName(type.substring(at + 8).split(";")[0].replace("\"", "").trim());
+            } catch (IllegalArgumentException ignored) {
+                // Unknown charset name: fall back to UTF-8.
+            }
+        }
+        String text = new String(bytes, charset);
+        return bytes.length == MAX_BODY_BYTES ? text + "\n[truncated at 10 MB]" : text;
+    }
+
+    /** Sends and prints a request. Returns null if it could not be completed. */
+    Response execute(ApiRequest request, boolean followRedirects) {
+        // Only the template is printed here, so variable values are not echoed.
+        ui.info("Executing: [" + request.method() + "] " + request.url());
+        try {
+            ApiRequest resolved = variables.apply(request);
+            long start = System.nanoTime();
+            Response response = send(resolved, followRedirects);
+            long millis = (System.nanoTime() - start) / 1_000_000;
+            ui.status(response.status());
+            ui.info("Time: " + millis + " ms");
+            ui.section("📨 Response Headers:");
+            response.headers().forEach((name, values) -> {
+                if (!name.startsWith(":")) {
+                    ui.notes().println("  " + name + ": " + String.join(", ", values));
                 }
-            } catch (NumberFormatException e) {
-                uiManager.displayError("Invalid input. Please enter a number.");
-                return;
-            }
-
-            if (choice == counter) {
-                // Create new group
-                createGroupAndSaveRequest(requestName);
-            } else {
-                // Save to existing group
-                Map<String, Object> selectedGroup = groups.get(choice - 1);
-                int groupId = (int) selectedGroup.get("id");
-                saveRequestToGroup(groupId, requestName);
-            }
+            });
+            ui.section("📄 Response Body:");
+            System.out.println(json.isValidJson(response.body())
+                    ? json.formatJson(response.body())
+                    : response.body());
+            return response;
+        } catch (IOException e) {
+            String reason = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            ui.error("Request failed: " + reason);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            ui.error("Request interrupted");
         }
-    }
-
-    private void createGroupAndSaveRequest(String requestName) {
-        uiManager.displayInfo("Enter new group name:");
-        String groupName = scanner.nextLine().trim();
-        if (groupName.isEmpty()) {
-            uiManager.displayError("Group name cannot be empty");
-            return;
-        }
-
-        uiManager.displayInfo("Enter group description (optional):");
-        String description = scanner.nextLine().trim();
-
-        if (apiCollectionManager.createGroup(groupName, description)) {
-            Integer groupId = apiCollectionManager.getGroupIdByName(groupName);
-            if (groupId == null) {
-                uiManager.displayError("Error retrieving newly created group");
-                return;
-            }
-            saveRequestToGroup(groupId, requestName);
-        } else {
-            uiManager.displayError("Failed to create group");
-        }
-    }
-
-    private void saveRequestToGroup(int groupId, String requestName) {
-        if (lastExecutedRequest == null) {
-            uiManager.displayError("No request to save");
-            return;
-        }
-
-        // Convert headers to JSON
-        StringBuilder headersJson = new StringBuilder("{");
-        boolean first = true;
-        for (Map.Entry<String, String> entry : lastExecutedRequest.getHeaders().entrySet()) {
-            if (!first) {
-                headersJson.append(", ");
-            }
-            headersJson.append("\"").append(entry.getKey()).append("\": \"")
-                    .append(entry.getValue()).append("\"");
-            first = false;
-        }
-        headersJson.append("}");
-
-        uiManager.displayInfo("Description (optional):");
-        String description = scanner.nextLine().trim();
-
-        if (apiCollectionManager.saveRequest(
-                groupId,
-                requestName,
-                lastExecutedRequest.getMethod(),
-                lastExecutedRequest.getUrl(),
-                headersJson.toString(),
-                lastExecutedRequest.getBody(),
-                description)) {
-            uiManager.displaySuccess("API request saved: " + requestName);
-        } else {
-            uiManager.displayError("Failed to save request");
-        }
-    }
-
-    /**
-     * Set timeout for requests
-     */
-    public void setTimeout(int timeoutSeconds) {
-        this.timeout = timeoutSeconds * 1000; // Convert to milliseconds
-    }
-
-    /**
-     * Set default headers
-     */
-    public void setDefaultHeaders(String headersString) {
-        // Parse headers string like "Content-Type:application/json,Accept:application/json"
-        String[] headerPairs = headersString.split(",");
-        for (String pair : headerPairs) {
-            String[] keyValue = pair.trim().split(":", 2);
-            if (keyValue.length == 2) {
-                defaultHeaders.put(keyValue[0].trim(), keyValue[1].trim());
-            }
-        }
-    }
-
-    /**
-     * Execute curl command
-     */
-    public String executeCurl(String curlCommand) throws Exception {
-        // Basic implementation - you can enhance this
-        uiManager.displayInfo("Parsing cURL command: " + curlCommand);
-
-        // For now, return a sample response
-        return "{ \"status\": \"success\", \"message\": \"cURL command executed\", \"command\": \"" + curlCommand + "\" }";
-    }
-
-    public static class Request {
-
-        private String method;
-        private String url;
-        private Map<String, String> headers;
-        private String body;
-
-        public Request(String method, String url) {
-            this.method = method;
-            this.url = url;
-            this.headers = new HashMap<>();
-            this.body = null;
-        }
-
-        public String getMethod() {
-            return method;
-        }
-
-        public String getUrl() {
-            return url;
-        }
-
-        public void setUrl(String url) {
-            this.url = url;
-        }
-
-        public Map<String, String> getHeaders() {
-            return headers;
-        }
-
-        public void addHeader(String name, String value) {
-            headers.put(name, value);
-        }
-
-        public String getBody() {
-            return body;
-        }
-
-        public void setBody(String body) {
-            this.body = body;
-        }
+        return null;
     }
 }

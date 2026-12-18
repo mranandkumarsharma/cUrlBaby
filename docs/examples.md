@@ -27,7 +27,7 @@ Create a new user:
 # When prompted for request body, type 'json' to open the JSON editor
 ```
 
-In the JSON editor, enter:
+In the editor, enter:
 
 ```json
 {
@@ -37,7 +37,7 @@ In the JSON editor, enter:
 }
 ```
 
-Type `:s` to save and exit the editor.
+Save and quit the editor (`:wq` in vi).
 
 ### PUT Request
 
@@ -106,39 +106,8 @@ When prompted:
 
 ## JSON Editor Tricks
 
-When working with the JSON editor for request bodies:
-
-### Multi-line JSON Input
-
-```bash
-> post api.example.com/data
-# Choose 'json' at the body prompt
-```
-
-In the editor, enter `:paste` to start paste mode, then paste your JSON:
-
-```json
-{
-  "complex": {
-    "nested": {
-      "data": [1, 2, 3, 4],
-      "options": {
-        "enabled": true,
-        "visible": false
-      }
-    }
-  },
-  "name": "Example Object"
-}
-```
-
-Type a single `.` on a new line to end paste mode.
-
-![JSON Editor](https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExcGVjdGJqcGU3MTd1cmh0ejkzbHp6NXZhc3drd3hyZHF3eG52dG9xcyZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/mGK1g88HZRa2FlKGkv/giphy.gif)
-
-### Formatting Ugly JSON
-
-If you've pasted in unformatted JSON, use `:f` to auto-format it to be more readable.
+Typing `json` at a body prompt opens your editor (`$VISUAL`, `$EDITOR`, or `vi`),
+so you can paste and reformat multi-line JSON with the tools you already use.
 
 ## Real-World Example: GitHub API
 
@@ -151,11 +120,11 @@ Let's query the GitHub API to get repository information:
 To add an authorization header for private repos:
 
 ```bash
-> get api.github.com/user/repos
-# When asked "Add header? (y/n):", enter y
-# Header name: Authorization
-# Header value: token YOUR_PERSONAL_ACCESS_TOKEN
+> curl -H "Authorization: Bearer YOUR_PERSONAL_ACCESS_TOKEN" https://api.github.com/user/repos
 ```
+
+Commands are kept in `~/.curlbaby_history` (readable only by you); run
+`history clear` after typing a token.
 
 ![GitHub API](https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExZnRjZ2RmM2d3c2E2ZXpxMGgzeGM1ODRqenhrdHlsYjBlODZtdnZwZSZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/du3J3cXyzhj75IOgvA/giphy.gif)
 
@@ -180,7 +149,7 @@ Save commonly used requests:
 > api save UserService GetProfile
 # Method: GET 
 # URL: api.example.com/users/profile
-# Header: Authorization: Bearer ${TOKEN}
+# Header: Authorization: Bearer YOUR_TOKEN
 ```
 
 ![Organization](https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExbHlhZ3RoZWc1M2VlcThyd3ZjNDUzYjZ0OHEwZTI2cjV2ZWc5b2JhdyZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/1msDUoLUGfuCRFuZlJ/giphy.gif)
@@ -197,7 +166,7 @@ Use the up/down arrow keys to navigate through your command history. This is sup
 
 ## Tips & Tricks
 
-1. **Quick JSON Formatting**: If you receive an unformatted JSON response from an external source, you can use cUrlBaby to format it nicely! Just save it to a text file and use the JSON editor's formatting capability.
+1. **Quick JSON Formatting**: `json format '{"a":1}'` pretty-prints any JSON you paste.
 
 2. **Testing Authentication Flows**:
    - Save login request in one API entry

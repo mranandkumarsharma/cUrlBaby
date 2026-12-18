@@ -1,3 +1,7 @@
-client/lib
-curlbaby/target 
-backup
+bin/
+.tools/
+*.class
+*.db
+.DS_Store
+.vscode/
+.idea/
