@@ -15,9 +15,12 @@ import java.util.regex.Pattern;
 import org.jline.builtins.Nano;
 import org.jline.keymap.KeyMap;
 import org.jline.reader.Binding;
+import org.jline.reader.Candidate;
+import org.jline.reader.Completer;
 import org.jline.reader.EndOfFileException;
 import org.jline.reader.LineReader;
 import org.jline.reader.LineReaderBuilder;
+import org.jline.reader.ParsedLine;
 import org.jline.reader.Reference;
 import org.jline.reader.UserInterruptException;
 import org.jline.reader.impl.DefaultParser;
@@ -51,8 +54,28 @@ class Console {
     private final Path historyFile;
     private boolean promptsToStderr;
     private Consumer<Path> editor;
+    private final CommandCompleter completer;
+
+    /** Delegates to the real completer, and only while a command is being typed. */
+    private static final class CommandCompleter implements Completer {
+        private Completer delegate;
+        private boolean active;
+
+        @Override
+        public void complete(LineReader reader, ParsedLine line, List<Candidate> candidates) {
+            if (active && delegate != null) {
+                delegate.complete(reader, line, candidates);
+            }
+        }
+    }
 
     private Console(LineReader terminal, BufferedReader plain, boolean interactive, Path historyFile) {
+        this(terminal, plain, interactive, historyFile, new CommandCompleter());
+    }
+
+    private Console(LineReader terminal, BufferedReader plain, boolean interactive, Path historyFile,
+            CommandCompleter completer) {
+        this.completer = completer;
         this.terminal = terminal;
         this.plain = plain;
         this.interactive = interactive;
@@ -64,7 +87,9 @@ class Console {
         try {
             DefaultParser parser = new DefaultParser();
             parser.setEscapeChars(null); // keep backslashes in JSON and URLs
+            CommandCompleter completer = new CommandCompleter();
             LineReader reader = LineReaderBuilder.builder()
+                    .completer(completer)
                     .terminal(TerminalBuilder.builder().system(true).dumb(false).build())
                     .parser(parser)
                     .option(LineReader.Option.DISABLE_EVENT_EXPANSION, true)
@@ -73,7 +98,7 @@ class Console {
             KeyMap<Binding> keys = reader.getKeyMaps().get(LineReader.MAIN);
             keys.bind(new Reference(LineReader.UP_LINE_OR_HISTORY), "\033[A");
             keys.bind(new Reference(LineReader.DOWN_LINE_OR_HISTORY), "\033[B");
-            return new Console(reader, null, true, historyFile);
+            return new Console(reader, null, true, historyFile, completer);
         } catch (IOException | IllegalStateException e) {
             // Not a terminal (piped or redirected input).
             BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
@@ -96,6 +121,10 @@ class Console {
     /** For tests of history persistence. */
     static Console of(BufferedReader in, boolean interactive, Path historyFile) {
         return new Console(null, in, interactive, historyFile);
+    }
+
+    void setCompleter(Completer delegate) {
+        completer.delegate = delegate;
     }
 
     /** For tests: stands in for the full-screen editor. */
@@ -166,6 +195,7 @@ class Console {
 
     private String read(String prompt, boolean record) {
         if (terminal != null) {
+            completer.active = record;
             terminal.setVariable(LineReader.DISABLE_HISTORY, !record);
             return terminal.readLine(prompt);
         }

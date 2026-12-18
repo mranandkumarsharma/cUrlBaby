@@ -13,7 +13,7 @@ A lightweight HTTP client with a colorful CLI for API testing.
 - Postman collection import and export
 - Credentials encrypted at rest
 - One-shot mode for scripts
-- Line editing and arrow-key history
+- Line editing, arrow-key history and Tab completion
 
 ## Quick start
 
@@ -132,5 +132,5 @@ Set `NO_COLOR` to turn colors off.
 ./test.sh    # build and run JUnit tests (downloads the runner on first use)
 ```
 
-Libraries are vendored in `lib/`: JLine (BSD), Jackson (Apache 2.0),
+Released under the [MIT License](LICENSE). Libraries are vendored in `lib/`: JLine (BSD), Jackson (Apache 2.0),
 SQLite JDBC (Apache 2.0) and SLF4J (MIT).

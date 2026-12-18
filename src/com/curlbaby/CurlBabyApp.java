@@ -24,6 +24,7 @@ public final class CurlBabyApp {
             ui.printWelcomeScreen();
         }
         try (ApiCollectionManager collections = new ApiCollectionManager(home.resolve("curlbaby.db"))) {
+            console.setCompleter(new Completion(collections));
             run(console, ui, new CommandProcessor(console, ui, collections));
         }
     }
