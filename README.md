@@ -5,7 +5,7 @@ A lightweight HTTP client with a colorful CLI for API testing.
 ## Features
 
 - GET, POST, PUT, PATCH, DELETE and a subset of `curl` syntax
-- JSON formatting, validation and editing in your own editor
+- JSON formatting and validation, with a built-in full-screen editor
 - Saved requests, organised in groups (SQLite)
 - Variables per environment (`{{base_url}}`, `{{token}}`)
 - Expectations, to run a group as an API test
@@ -41,6 +41,7 @@ A URL without a scheme is sent over `http://`.
 | `post` / `put` / `patch <url>` | Send a request with an interactive body |
 | `curl [options] <url>` | curl-style request |
 | `json format\|compact\|validate\|edit <json>` | Work with JSON |
+| `edit <file>` | Open a file in the built-in editor |
 | `group create\|list\|show\|rename\|delete` | Manage groups |
 | `api save\|list\|show\|edit\|delete` | Manage saved requests |
 | `run <id> [-o file]` | Run a saved request, optionally saving the body |
@@ -53,6 +54,13 @@ A URL without a scheme is sent over `http://`.
 
 More in the [API reference](docs/api-reference.md), [examples](docs/examples.md)
 and [installation guide](docs/installation.md).
+
+## Editor
+
+Type `json` (or `edit` for other text) at a body prompt, use `json edit`, or run
+`edit <file>`. It works like nano: `Ctrl-O` then Enter saves, `Ctrl-X` leaves.
+When editing a saved request, it opens with the current body. To use another
+program, set `CURLBABY_EDITOR`, for example `export CURLBABY_EDITOR=vim`.
 
 ## Variables
 

@@ -23,7 +23,7 @@ Interactive HTTP client. Java 17, no build tool; dependencies are vendored jars 
 | `Variables` | `{{name}}` substitution |
 | `Secrets` | AES-GCM for credential variables and headers |
 | `PostmanFormat`, `Assertion`, `Capture` | Import/export; expectations; values taken from responses |
-| `JsonFormatter`, `SimpleJsonEditor`, `UIManager` | JSON and terminal output |
+| `JsonFormatter`, `TextEditor`, `UIManager` | JSON and terminal output |
 
 ## Rules
 

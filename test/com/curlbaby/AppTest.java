@@ -288,6 +288,46 @@ class AppTest {
         assertTrue(output.contains("2 passed, 0 failed"), output);
     }
 
+    /** Runs a script with a stand-in editor that replaces the file's text. */
+    private String runWithEditor(String script, java.util.Deque<String> edits, java.util.List<String> seen) {
+        out.reset();
+        Console console = Console.of(new BufferedReader(new StringReader(script)), true);
+        console.setEditor(file -> {
+            try {
+                seen.add(Files.exists(file) ? Files.readString(file) : "");
+                Files.writeString(file, edits.removeFirst());
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+        UIManager ui = new UIManager(false);
+        try (ApiCollectionManager collections = new ApiCollectionManager(dir.resolve("test.db"))) {
+            CurlBabyApp.run(console, ui, new CommandProcessor(console, ui, collections));
+        }
+        return out.toString(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void editorStartsWithTheCurrentBodyAndOffersToFixBadJson() {
+        run("group create g\n", false);
+        run("api save g p\nPOST\n" + base + "/echo\nn\n{\"a\":1}\n\n", true);
+        java.util.List<String> seen = new java.util.ArrayList<>();
+        String output = runWithEditor("api edit 1\n\n\n\nn\ny\njson\ny\n\nrun 1\n",
+                new java.util.ArrayDeque<>(java.util.List.of("{oops\n", "{\"a\": 2}\n")), seen);
+        assertEquals("{\n  \"a\" : 1\n}\n", seen.get(0).replace("\r", ""));
+        assertEquals("{oops\n", seen.get(1));
+        assertTrue(output.contains("body={\"a\": 2}"), output);
+    }
+
+    @Test
+    void editCommandChangesAFile() throws IOException {
+        Path file = dir.resolve("my body.json");
+        runWithEditor("edit '" + file + "'\n",
+                new java.util.ArrayDeque<>(java.util.List.of("new text\n")), new java.util.ArrayList<>());
+        assertEquals("new text\n", Files.readString(file));
+        assertTrue(run("edit x\n", false).contains("needs an interactive terminal"));
+    }
+
     @Test
     void errorsDoNotEndTheSession() {
         String output = run("get " + base + "/empty\nbogus\ncurl -k x\nset timeout -1\nrun 99\n"

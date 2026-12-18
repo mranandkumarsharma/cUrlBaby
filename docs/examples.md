@@ -37,7 +37,7 @@ In the editor, enter:
 }
 ```
 
-Save and quit the editor (`:wq` in vi).
+Press `Ctrl-O`, Enter, then `Ctrl-X` to save and leave.
 
 ### PUT Request
 
@@ -106,8 +106,13 @@ When prompted:
 
 ## JSON Editor Tricks
 
-Typing `json` at a body prompt opens your editor (`$VISUAL`, `$EDITOR`, or `vi`),
-so you can paste and reformat multi-line JSON with the tools you already use.
+Typing `json` at a body prompt opens the built-in editor. To keep a body in a
+file and reuse it:
+
+```
+> edit user.json
+> curl --json @user.json https://jsonplaceholder.typicode.com/users
+```
 
 ## Real-World Example: GitHub API
 

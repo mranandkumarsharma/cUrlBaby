@@ -1,5 +1,6 @@
 package com.curlbaby;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,6 +18,9 @@ class CommandProcessor {
                                         --json -u -A -e -b -G -I -L -o
             JSON
               json format|compact|validate|edit <json>
+            Editor (^O saves, ^X leaves)
+              edit <file>               Edit a file, e.g. a body for curl -d @file
+              json edit [json]
             Saved requests
               group create <name> [description] | list | show <id|name>
               group rename <id> <new_name> | delete <id|name>
@@ -44,7 +48,7 @@ class CommandProcessor {
     private final HttpRequestHandler http;
     private final ApiCollectionCommands saved;
     private final JsonFormatter json = new JsonFormatter();
-    private final SimpleJsonEditor editor;
+    private final TextEditor editor;
 
     private final Variables variables;
 
@@ -55,7 +59,7 @@ class CommandProcessor {
         this.variables = new Variables(collections);
         this.http = new HttpRequestHandler(ui, variables);
         this.saved = new ApiCollectionCommands(collections, console, ui, http, variables);
-        this.editor = new SimpleJsonEditor(console, ui);
+        this.editor = new TextEditor(console, ui);
     }
 
     /** Runs one command. Returns false when the application should exit. */
@@ -82,6 +86,7 @@ class CommandProcessor {
                 case "post", "put", "patch" -> send(command, argument, true);
                 case "curl" -> curl(Tokenizer.split(argument));
                 case "json" -> json(argument);
+                case "edit" -> editFile(Tokenizer.unquote(argument));
                 case "group" -> saved.group(argument);
                 case "api" -> saved.api(argument);
                 case "run" -> saved.run(argument);
@@ -137,7 +142,7 @@ class CommandProcessor {
         if (withBody) {
             String type = console.ask("Content-Type (default: application/json):");
             headers.put("Content-Type", type.isEmpty() ? "application/json" : type);
-            body = saved.askBody();
+            body = saved.askBody(null);
             headers.putAll(saved.askHeaders());
         }
         ApiRequest request = new ApiRequest(method.toUpperCase(), url, headers, body);
@@ -157,7 +162,24 @@ class CommandProcessor {
         }
     }
 
+    private void editFile(String name) {
+        if (name.isEmpty()) {
+            ui.error("Usage: edit <file>");
+            return;
+        }
+        Path file = Path.of(name);
+        if (Files.isDirectory(file)) {
+            ui.error("Not a file: " + name);
+        } else {
+            editor.open(file);
+        }
+    }
+
     private void json(String argument) {
+        if (argument.equalsIgnoreCase("edit")) {
+            System.out.println(editor.editJson("{}"));
+            return;
+        }
         String[] parts = argument.split("\\s+", 2);
         if (parts.length < 2) {
             ui.error("Usage: json <format|compact|validate|edit> <json>");

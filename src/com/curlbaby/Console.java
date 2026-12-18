@@ -10,7 +10,9 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
+import org.jline.builtins.Nano;
 import org.jline.keymap.KeyMap;
 import org.jline.reader.Binding;
 import org.jline.reader.EndOfFileException;
@@ -48,6 +50,7 @@ class Console {
     private final List<String> history = new ArrayList<>();
     private final Path historyFile;
     private boolean promptsToStderr;
+    private Consumer<Path> editor;
 
     private Console(LineReader terminal, BufferedReader plain, boolean interactive, Path historyFile) {
         this.terminal = terminal;
@@ -93,6 +96,27 @@ class Console {
     /** For tests of history persistence. */
     static Console of(BufferedReader in, boolean interactive, Path historyFile) {
         return new Console(null, in, interactive, historyFile);
+    }
+
+    /** For tests: stands in for the full-screen editor. */
+    void setEditor(Consumer<Path> editor) {
+        this.editor = editor;
+    }
+
+    /** Opens the built-in editor on a file. Returns false without a terminal. */
+    boolean edit(Path file) throws IOException {
+        if (editor != null) {
+            editor.accept(file);
+            return true;
+        }
+        if (terminal == null) {
+            return false;
+        }
+        Path absolute = file.toAbsolutePath();
+        Nano nano = new Nano(terminal.getTerminal(), absolute.getParent());
+        nano.open(absolute.getFileName().toString());
+        nano.run();
+        return true;
     }
 
     boolean isInteractive() {
