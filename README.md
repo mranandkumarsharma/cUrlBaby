@@ -15,6 +15,15 @@ A lightweight HTTP client with a colorful CLI for API testing.
 - One-shot mode for scripts
 - Line editing, arrow-key history and Tab completion
 
+## Web version
+
+**Try it: <https://curlbaby.vercel.app>**
+
+[`web/`](web/) is a browser version with collections, environments, tests,
+captures, `curl` paste and Postman import/export. Requests go straight from the
+browser to the API, so it only reaches APIs that allow browser calls (CORS).
+It stores data in the browser and needs no server.
+
 ## Quick start
 
 Needs a JDK, version 17 or newer.

@@ -26,6 +26,13 @@ Interactive HTTP client. Java 17, no build tool; dependencies are vendored jars 
 | `PostmanFormat`, `Assertion`, `Capture` | Import/export; expectations; values taken from responses |
 | `JsonFormatter`, `TextEditor`, `UIManager` | JSON and terminal output |
 
+## Web version
+
+`web/` is static HTML/CSS/JS with no build step. Logic is in `core.js` (tested by
+`node --test test/core.test.js`), UI in `app.js`. Keep it in step with the Java
+rules. Never add a server-side proxy: it could be abused to reach other systems.
+Deploy with `npx vercel --prod` from `web/`.
+
 ## Rules
 
 - Never open another reader on `System.in`; use `Console`.
