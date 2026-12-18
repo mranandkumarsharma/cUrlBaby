@@ -18,7 +18,7 @@ class ApiCollectionCommands {
     private final Console console;
     private final UIManager ui;
     private final HttpRequestHandler http;
-    private final SimpleJsonEditor editor;
+    private final TextEditor editor;
 
     private final Variables variables;
 
@@ -29,7 +29,7 @@ class ApiCollectionCommands {
         this.console = console;
         this.ui = ui;
         this.http = http;
-        this.editor = new SimpleJsonEditor(console, ui);
+        this.editor = new TextEditor(console, ui);
     }
 
     void group(String argument) {
@@ -178,8 +178,8 @@ class ApiCollectionCommands {
             headers = askHeaders();
         }
         String body = request.body();
-        if (console.confirm("Replace the body?")) {
-            body = askBody();
+        if (console.confirm("Change the body?")) {
+            body = askBody(body);
         }
         String description = keep("Description", saved.description() == null ? "" : saved.description());
         collections.updateRequest(saved.id(), name, new ApiRequest(method, url, headers, body), description);
@@ -370,7 +370,7 @@ class ApiCollectionCommands {
         String url = console.ask("URL:");
         checkUrl(url); // before asking for more
         Map<String, String> headers = askHeaders();
-        String body = method.matches("POST|PUT|PATCH") ? askBody() : null;
+        String body = method.matches("POST|PUT|PATCH") ? askBody(null) : null;
         String description = console.ask("Description (optional):");
         collections.saveRequest(group.id(), name, new ApiRequest(method, url, headers, body), description);
         ui.success("API request saved: " + name);
@@ -388,9 +388,16 @@ class ApiCollectionCommands {
         return headers;
     }
 
-    String askBody() {
-        String body = console.ask("Request body (enter 'json' for the JSON editor, or type it):");
-        return body.equalsIgnoreCase("json") ? editor.editJson("{}") : body;
+    /** The editor, when chosen, starts with the current body if there is one. */
+    String askBody(String current) {
+        String body = console.ask("Request body (type it, or 'json' / 'edit' to open the editor):");
+        if (body.equalsIgnoreCase("json")) {
+            return editor.editJson(current == null ? "{}" : current);
+        }
+        if (body.equalsIgnoreCase("edit")) {
+            return editor.editText(current == null ? "" : current);
+        }
+        return body;
     }
 
     /** Offers to store a request that has just been executed. */

@@ -318,10 +318,16 @@ set headers <Name:value,Other:value>
 set headers none
 ```
 
-## JSON Editor
+## Built-in Editor
 
-Typing `json` at a body prompt (or using `json edit`) opens `$VISUAL`, `$EDITOR`,
-or otherwise `vi` (Notepad on Windows). Save and quit the editor to continue.
+```
+edit <file>
+json edit [json]
+```
+
+Also opens when you type `json` or `edit` at a body prompt. `Ctrl-O` then Enter
+saves and `Ctrl-X` leaves. Invalid JSON can be reopened and fixed. Set
+`CURLBABY_EDITOR` to use a different program.
 
 ## Editing, Testing and Sharing
 
