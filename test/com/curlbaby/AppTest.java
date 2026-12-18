@@ -43,6 +43,15 @@ class AppTest {
         // "localhost" is a different origin from 127.0.0.1.
         server.createContext("/cross",
                 e -> redirect(e, 302, "http://localhost:" + server.getAddress().getPort() + "/echo"));
+        server.createContext("/login", e -> {
+            byte[] bytes = "{\"data\":{\"users\":[{\"token\":\"T-123\",\"id\":7}]},\"none\":null}"
+                    .getBytes(StandardCharsets.UTF_8);
+            e.getResponseHeaders().add("X-Session", "S-9");
+            e.sendResponseHeaders(200, bytes.length);
+            try (OutputStream body = e.getResponseBody()) {
+                body.write(bytes);
+            }
+        });
         server.createContext("/empty", e -> {
             e.sendResponseHeaders(404, -1);
             e.close();
@@ -237,6 +246,46 @@ class AppTest {
         assertTrue(output.contains("auth=Bearer T x=null body=a+b=c%26d"), output);
         Files.writeString(postman, "{}");
         assertTrue(run("import '" + postman + "'\n", false).contains("Not a Postman collection"));
+    }
+
+    private void loginThenUse() {
+        run("group create g\n", false);
+        run("api save g 1-login\nGET\n" + base + "/login\nn\n\n"
+                + "api save g 2-use\nGET\n" + base + "/echo\ny\nAuthorization\nBearer {{token}}\n"
+                + "y\nX-Test\n{{session}}-{{user}}\nn\n\n", true);
+        run("api capture 1 token body data.users[0].token\napi capture 1 user body data.users.0.id\n"
+                + "api capture 1 session header x-session\napi expect 2 contains Bearer {{token}}\n", false);
+    }
+
+    @Test
+    void capturedValuesFlowIntoLaterRequests() {
+        loginThenUse();
+        String output = run("test g\nvar list\n", false);
+        assertTrue(output.contains("2 passed, 0 failed"), output);
+        assertTrue(output.contains("token = ********"), output);
+        assertFalse(output.contains("T-123"), output);
+        output = run("var unset token\nrun 1\nrun 2\n", false);
+        assertTrue(output.contains("auth=Bearer T-123 x=S-9-7"), output);
+    }
+
+    @Test
+    void aMissingCaptureFailsTheTest() {
+        loginThenUse();
+        for (String path : new String[] {"data.users[3].token", "none", "data.nope"}) {
+            String output = run("api capture 1 token body " + path + "\ntest g\n", false);
+            assertTrue(output.contains("FAIL  1-login: No value at '" + path), output);
+        }
+        assertTrue(run("api capture 1 t cookie x\n", false).contains("A capture is"));
+        String output = run("api capture 1 clear\napi show 1\n", false);
+        assertFalse(output.contains("Capture:"), output);
+    }
+
+    @Test
+    void capturesSurviveExportAndImport() {
+        loginThenUse();
+        Path file = dir.resolve("c.json");
+        String output = run("export g '" + file + "'\nimport '" + file + "' copy\ntest copy\n", false);
+        assertTrue(output.contains("2 passed, 0 failed"), output);
     }
 
     @Test

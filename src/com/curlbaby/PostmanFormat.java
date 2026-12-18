@@ -17,7 +17,8 @@ import java.util.TreeMap;
 /** Reads and writes Postman Collection v2.1 JSON. */
 final class PostmanFormat {
 
-    record Entry(String name, ApiRequest request, String description, List<Assertion> assertions) {
+    record Entry(String name, ApiRequest request, String description, List<Assertion> assertions,
+            List<Capture> captures) {
     }
 
     record Collection(String name, List<Entry> entries, List<String> warnings) {
@@ -28,6 +29,7 @@ final class PostmanFormat {
             "https://schema.getpostman.com/json/collection/v2.1.0/collection.json";
     // Not part of Postman's schema; lets assertions survive a round trip.
     private static final String EXPECT = "x-curlbaby-expect";
+    private static final String CAPTURE = "x-curlbaby-capture";
 
     private PostmanFormat() {
     }
@@ -53,6 +55,11 @@ final class PostmanFormat {
                 ArrayNode expect = item.putArray(EXPECT);
                 entry.assertions().forEach(
                         a -> expect.addObject().put("kind", a.kind()).put("expected", a.expected()));
+            }
+            if (!entry.captures().isEmpty()) {
+                ArrayNode capture = item.putArray(CAPTURE);
+                entry.captures().forEach(c -> capture.addObject()
+                        .put("variable", c.variable()).put("source", c.source()).put("path", c.path()));
             }
         }
         return MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n";
@@ -103,9 +110,14 @@ final class PostmanFormat {
             for (JsonNode expect : item.path(EXPECT)) {
                 assertions.add(new Assertion(expect.path("kind").asText(), expect.path("expected").asText()));
             }
+            List<Capture> captures = new ArrayList<>();
+            for (JsonNode capture : item.path(CAPTURE)) {
+                captures.add(new Capture(capture.path("variable").asText(), capture.path("source").asText(),
+                        capture.path("path").asText()));
+            }
             entries.add(new Entry(name,
                     new ApiRequest(request.path("method").asText("GET").toUpperCase(), url, headers, body),
-                    request.path("description").asText(""), assertions));
+                    request.path("description").asText(""), assertions, captures));
         }
     }
 

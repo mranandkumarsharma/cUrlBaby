@@ -16,6 +16,11 @@ class JsonFormatter {
             .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
             .build();
 
+    /** The parsed document; throws IllegalArgumentException if it is not JSON. */
+    JsonNode tree(String json) {
+        return parse(json);
+    }
+
     private static JsonNode parse(String json) {
         try {
             JsonNode node = MAPPER.readTree(json);
