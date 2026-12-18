@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cUrlBaby — API client</title>
+<meta name="description" content="A fast API client that runs in your browser: curl paste, environments, tests and Postman collections.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%234f7cff'/><path d='M9 7l-4 5 4 5M15 7l4 5-4 5' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" hidden>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a1 1 0 011-1h9"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-7z"/></symbol>
+</svg>
+
+<header class="top">
+  <button id="menu" class="btn icon" aria-label="Show collections"><svg><use href="#i-menu"/></svg></button>
+  <div class="brand"><span class="logo"><svg><use href="#i-code"/></svg></span><strong>cUrlBaby</strong><span class="tag">API client</span></div>
+  <div class="spacer"></div>
+  <label class="env"><span>Environment</span><select id="env" aria-label="Environment"></select></label>
+  <button id="vars" class="btn"><svg><use href="#i-sliders"/></svg><span>Variables</span></button>
+  <button id="theme" class="btn icon" aria-label="Switch theme" title="Switch theme"><svg><use href="#i-sun"/></svg></button>
+  <a class="btn" id="github" href="https://github.com/mranandkumarsharma/cUrlBaby" rel="noopener">GitHub</a>
+</header>
+
+<div class="layout">
+  <aside id="side">
+    <label class="search"><svg><use href="#i-search"/></svg><input id="filter" type="search" placeholder="Search requests" autocomplete="off"></label>
+    <div class="side-head"><h2>Collections</h2>
+      <button id="new-group" class="btn icon sm" title="New collection" aria-label="New collection"><svg><use href="#i-plus"/></svg></button>
+      <button id="import" class="btn icon sm" title="Import Postman collection" aria-label="Import Postman collection"><svg><use href="#i-import"/></svg></button>
+      <input id="import-file" type="file" accept=".json,application/json" hidden>
+    </div>
+    <div id="groups"></div>
+    <div class="side-head"><h2>History</h2><button id="clear-history" class="btn sm">Clear</button></div>
+    <ol id="history"></ol>
+    <p class="privacy">Requests go straight from your browser to the API. Data stays on this device.</p>
+  </aside>
+
+  <main>
+    <div class="titlebar">
+      <span id="crumb" class="crumb"></span><h1 id="title">New request</h1>
+      <div class="spacer"></div>
+      <button id="new-request" class="btn sm"><svg><use href="#i-plus"/></svg>New</button>
+      <button id="copy-curl" class="btn sm"><svg><use href="#i-copy"/></svg>Copy as curl</button>
+      <button id="save" type="button" class="btn sm outline">Save</button>
+    </div>
+    <form id="bar">
+      <div class="urlbar">
+        <select id="method" aria-label="HTTP method">
+          <option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option>
+        </select>
+        <input id="url" aria-label="URL or curl command" placeholder="Enter a URL or paste a curl command" spellcheck="false" autocomplete="off">
+      </div>
+      <button id="send" class="btn primary" type="submit">Send</button>
+    </form>
+    <div id="progress"></div>
+
+    <div class="split" id="split">
+      <section class="pane request" aria-label="Request">
+        <nav class="tabs" data-tabs="req">
+          <button data-tab="headers" class="active">Headers<i id="n-headers"></i></button>
+          <button data-tab="body">Body<i id="n-body"></i></button>
+          <button data-tab="auth">Auth</button>
+          <button data-tab="tests">Tests<i id="n-tests"></i></button>
+          <button data-tab="captures">Capture<i id="n-captures"></i></button>
+        </nav>
+        <div class="panel active" data-panel="headers"><div id="headers"></div><button class="btn sm add" data-add="headers"><svg><use href="#i-plus"/></svg>Add header</button></div>
+        <div class="panel grow" data-panel="body">
+          <div class="tools"><span id="json-state" class="hint"></span><span class="spacer"></span><button id="format" class="btn sm">Format JSON</button></div>
+          <div class="editor"><pre id="gutter" aria-hidden="true">1</pre><textarea id="body" aria-label="Request body" spellcheck="false" placeholder='{ "name": "value" }'></textarea></div>
+        </div>
+        <div class="panel" data-panel="auth">
+          <div class="field"><label for="auth-type">Type</label><select id="auth-type"><option value="">Choose…</option><option value="bearer">Bearer token</option><option value="basic">Basic</option></select></div>
+          <div class="row"><input id="auth-a" placeholder="Token, or {{token}}" spellcheck="false" autocomplete="off"><input id="auth-b" type="password" placeholder="Password" autocomplete="off" hidden><button id="auth-apply" class="btn sm outline">Add header</button></div>
+          <p class="hint">Use a <code>{{variable}}</code> so the value is not saved with the request.</p>
+        </div>
+        <div class="panel" data-panel="tests"><p class="hint">Without expectations, a status below 400 passes.</p><div id="tests"></div><button class="btn sm add" data-add="tests"><svg><use href="#i-plus"/></svg>Add expectation</button></div>
+        <div class="panel" data-panel="captures"><p class="hint">Copy part of a response into a variable, such as <code>data.token</code>, then use it as <code>{{token}}</code>.</p><div id="captures"></div><button class="btn sm add" data-add="captures"><svg><use href="#i-plus"/></svg>Add capture</button></div>
+      </section>
+
+      <div id="splitter" role="separator" aria-orientation="vertical" aria-label="Resize panes" tabindex="0"></div>
+
+      <section class="pane response" aria-label="Response" aria-live="polite">
+        <nav class="tabs" data-tabs="res">
+          <button data-tab="out" class="active">Response</button>
+          <button data-tab="res-headers">Headers<i id="n-res-headers"></i></button>
+          <button data-tab="results">Test results<i id="n-results"></i></button>
+          <span class="spacer"></span>
+          <span id="status" class="pill" hidden></span><span id="meta" class="hint"></span>
+          <button id="copy-body" class="btn icon sm" title="Copy body" aria-label="Copy body" hidden><svg><use href="#i-copy"/></svg></button>
+          <button id="download" class="btn icon sm" title="Download body" aria-label="Download body" hidden><svg><use href="#i-import"/></svg></button>
+        </nav>
+        <div class="panel active grow" data-panel="out">
+          <div id="empty"><span class="logo big"><svg><use href="#i-send"/></svg></span><p>Send a request to see the response</p><p class="hint"><kbd>Ctrl/⌘</kbd> <kbd>Enter</kbd> send · <kbd>Ctrl/⌘</kbd> <kbd>S</kbd> save</p></div>
+          <div class="code"><pre id="lines" aria-hidden="true"></pre><pre id="out"></pre></div>
+        </div>
+        <div class="panel grow" data-panel="res-headers"><table id="res-headers"></table></div>
+        <div class="panel grow" data-panel="results"><ul id="results"></ul></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<dialog id="ask"><form method="dialog">
+  <h2 id="ask-title"></h2><p id="ask-text" class="hint"></p><div id="ask-fields"></div>
+  <div class="actions"><button class="btn outline" value="cancel" formnovalidate>Cancel</button><button id="ask-ok" class="btn primary" value="ok">OK</button></div>
+</form></dialog>
+
+<dialog id="vars-dialog"><form method="dialog">
+  <h2>Variables · <span id="vars-env"></span></h2>
+  <p class="hint">Saved unencrypted in this browser. Names containing token, key, secret, password or auth are kept only until this tab closes.</p>
+  <div id="var-rows"></div>
+  <button type="button" class="btn sm add" id="add-var"><svg><use href="#i-plus"/></svg>Add variable</button>
+  <div class="actions"><button type="button" id="new-env" class="btn outline">New environment</button><span class="spacer"></span><button class="btn primary">Done</button></div>
+</form></dialog>
+<div id="toast" role="status"></div>
+</body>
+</html>
