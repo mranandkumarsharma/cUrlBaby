@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import org.jline.keymap.KeyMap;
 import org.jline.reader.Binding;
 import org.jline.reader.EndOfFileException;
@@ -36,6 +37,10 @@ class Console {
     }
 
     private static final int MAX_HISTORY = 100;
+    private static final Pattern CREDENTIALS = Pattern.compile(
+            "(?i)^var\\s+set\\s+\\S*(token|secret|password|passwd|key|auth|cookie)"
+                    + "|(authorization|cookie|api-key|token)\\s*:"
+                    + "|^curl\\b.*\\s(-u|--user|-b|--cookie)");
 
     private final LineReader terminal;
     private final BufferedReader plain;
@@ -83,6 +88,11 @@ class Console {
         Console console = new Console(null, in, false, null);
         console.promptsToStderr = true;
         return console;
+    }
+
+    /** For tests of history persistence. */
+    static Console of(BufferedReader in, boolean interactive, Path historyFile) {
+        return new Console(null, in, interactive, historyFile);
     }
 
     boolean isInteractive() {
@@ -193,7 +203,9 @@ class Console {
                 Files.createFile(historyFile);
             }
             restrictToOwner(historyFile);
-            Files.write(historyFile, history, StandardCharsets.UTF_8);
+            // Lines that carry credentials stay in memory only.
+            Files.write(historyFile, history.stream().filter(l -> !CREDENTIALS.matcher(l).find()).toList(),
+                    StandardCharsets.UTF_8);
         } catch (IOException e) {
             System.err.println("Could not save command history: " + e.getMessage());
         }

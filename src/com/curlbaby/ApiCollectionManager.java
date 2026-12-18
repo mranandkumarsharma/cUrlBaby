@@ -46,8 +46,11 @@ class ApiCollectionManager implements AutoCloseable {
     private final Path path;
     private Connection connection;
 
+    private final Secrets secrets;
+
     ApiCollectionManager(Path path) {
         this.path = path;
+        this.secrets = new Secrets(path.resolveSibling(".curlbaby.key"));
     }
 
     // Opened on first use, so plain HTTP commands work even if the database cannot.
@@ -83,6 +86,13 @@ class ApiCollectionManager implements AutoCloseable {
                         name TEXT NOT NULL,
                         value TEXT NOT NULL,
                         PRIMARY KEY (environment, name))""");
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS assertions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        request_id INTEGER NOT NULL,
+                        kind TEXT NOT NULL,
+                        expected TEXT NOT NULL,
+                        FOREIGN KEY (request_id) REFERENCES api_requests(id) ON DELETE CASCADE)""");
             statement.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
             Console.restrictToOwner(path); // saved headers may hold credentials
         } catch (SQLException | IOException e) {
@@ -155,16 +165,87 @@ class ApiCollectionManager implements AutoCloseable {
         return update("DELETE FROM api_groups WHERE id = ?", id) > 0;
     }
 
-    void saveRequest(int groupId, String name, ApiRequest request, String description) {
-        String headers;
+    private String encodeHeaders(Map<String, String> headers) {
+        Map<String, String> stored = new LinkedHashMap<>();
+        headers.forEach((key, value) ->
+                stored.put(key, Secrets.isSecret(key) ? secrets.encrypt(value) : value));
         try {
-            headers = MAPPER.writeValueAsString(request.headers());
+            return MAPPER.writeValueAsString(stored);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private Map<String, String> decodeHeaders(String stored) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        parseHeaders(stored).forEach((key, value) ->
+                headers.put(key, Secrets.isSecret(key) ? secrets.decrypt(value) : value));
+        return headers;
+    }
+
+    /** Returns the new request's ID. */
+    int saveRequest(int groupId, String name, ApiRequest request, String description) {
         update("INSERT INTO api_requests (group_id, name, method, url, headers, body, description) "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                groupId, name, request.method(), request.url(), headers, request.body(), description);
+                groupId, name, request.method(), request.url(), encodeHeaders(request.headers()),
+                request.body(), description);
+        return query("SELECT last_insert_rowid()", s -> {
+            try (ResultSet rs = s.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        });
+    }
+
+    void updateRequest(int id, String name, ApiRequest request, String description) {
+        update("UPDATE api_requests SET name = ?, method = ?, url = ?, headers = ?, body = ?, "
+                + "description = ? WHERE id = ?",
+                name, request.method(), request.url(), encodeHeaders(request.headers()),
+                request.body(), description, id);
+    }
+
+    void addAssertion(int requestId, Assertion assertion) {
+        update("INSERT INTO assertions (request_id, kind, expected) VALUES (?, ?, ?)",
+                requestId, assertion.kind(), assertion.expected());
+    }
+
+    void clearAssertions(int requestId) {
+        update("DELETE FROM assertions WHERE request_id = ?", requestId);
+    }
+
+    List<Assertion> assertions(int requestId) {
+        return query("SELECT kind, expected FROM assertions WHERE request_id = ? ORDER BY id", s -> {
+            List<Assertion> found = new ArrayList<>();
+            try (ResultSet rs = s.executeQuery()) {
+                while (rs.next()) {
+                    found.add(new Assertion(rs.getString(1), rs.getString(2)));
+                }
+            }
+            return found;
+        }, requestId);
+    }
+
+    /** Creates a group holding all the given requests, or nothing on failure. */
+    Group importGroup(String name, List<PostmanFormat.Entry> entries) {
+        try {
+            connection().setAutoCommit(false);
+            try {
+                Group group = createGroup(name, "Imported");
+                for (PostmanFormat.Entry entry : entries) {
+                    int id = saveRequest(group.id(), entry.name(), entry.request(), entry.description());
+                    entry.assertions().forEach(a -> addAssertion(id, a));
+                }
+                connection().commit();
+                return group;
+            } catch (RuntimeException e) {
+                connection().rollback();
+                throw e;
+            } finally {
+                connection().setAutoCommit(true);
+            }
+        } catch (SQLException e) {
+            throw new StorageException("Database error: " + e.getMessage(), e);
+        }
     }
 
     private List<SavedRequest> requests(String where, Object... parameters) {
@@ -175,7 +256,7 @@ class ApiCollectionManager implements AutoCloseable {
             try (ResultSet rs = s.executeQuery()) {
                 while (rs.next()) {
                     ApiRequest request = new ApiRequest(rs.getString(3), rs.getString(4),
-                            parseHeaders(rs.getString(5)), rs.getString(6));
+                            decodeHeaders(rs.getString(5)), rs.getString(6));
                     requests.add(new SavedRequest(rs.getInt(1), rs.getString(2), request, rs.getString(7)));
                 }
             }
@@ -231,7 +312,9 @@ class ApiCollectionManager implements AutoCloseable {
             Map<String, String> found = new LinkedHashMap<>();
             try (ResultSet rs = s.executeQuery()) {
                 while (rs.next()) {
-                    found.put(rs.getString(1), rs.getString(2));
+                    String name = rs.getString(1);
+                    String value = rs.getString(2);
+                    found.put(name, Secrets.isSecret(name) ? secrets.decrypt(value) : value);
                 }
             }
             return found;
@@ -240,7 +323,7 @@ class ApiCollectionManager implements AutoCloseable {
 
     void setVariable(String environment, String name, String value) {
         update("INSERT OR REPLACE INTO variables (environment, name, value) VALUES (?, ?, ?)",
-                environment, name, value);
+                environment, name, Secrets.isSecret(name) ? secrets.encrypt(value) : value);
     }
 
     boolean unsetVariable(String environment, String name) {

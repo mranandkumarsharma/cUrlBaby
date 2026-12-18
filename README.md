@@ -8,6 +8,9 @@ A lightweight HTTP client with a colorful CLI for API testing.
 - JSON formatting, validation and editing in your own editor
 - Saved requests, organised in groups (SQLite)
 - Variables per environment (`{{base_url}}`, `{{token}}`)
+- Expectations, to run a group as an API test
+- Postman collection import and export
+- Credentials encrypted at rest
 - One-shot mode for scripts
 - Line editing and arrow-key history
 
@@ -38,7 +41,10 @@ A URL without a scheme is sent over `http://`.
 | `curl [options] <url>` | curl-style request |
 | `json format\|compact\|validate\|edit <json>` | Work with JSON |
 | `group create\|list\|show\|rename\|delete` | Manage groups |
-| `api save\|list\|show\|delete`, `run <id>` | Manage and run saved requests |
+| `api save\|list\|show\|edit\|delete` | Manage saved requests |
+| `run <id> [-o file]` | Run a saved request, optionally saving the body |
+| `api expect <id> status <code>\|contains <text>\|clear`, `test <group>` | API tests |
+| `export <group> <file>`, `import <file> [group]` | Postman v2.1 |
 | `env [list\|use <name>]` | Switch environment |
 | `var [list\|set\|unset]` | Manage variables in the environment |
 | `set timeout\|headers` | Settings for this session |
@@ -71,12 +77,33 @@ or an HTTP status of 400 or above.
 ./curlbaby.sh curl -H "Authorization: Bearer {{token}}" '{{base_url}}/me'
 ```
 
+## API tests
+
+```
+> api expect 1 status 200
+> api expect 1 contains "active"
+> test users
+```
+
+`./curlbaby.sh test users` exits with `1` if anything fails, so it works in CI.
+A request without expectations passes on any status below 400.
+
 ## Your data
 
-Saved requests live in `~/curlbaby.db` and command history in
-`~/.curlbaby_history`. Both may contain credentials; they are not encrypted,
-and are made readable only by you on macOS and Linux. Set `NO_COLOR` to turn
-colors off.
+Saved requests and variables live in `~/curlbaby.db`, command history in
+`~/.curlbaby_history`.
+
+- Variables and headers whose names contain `token`, `key`, `secret`,
+  `password`, `auth` or `cookie` are encrypted with the key in `~/.curlbaby.key`
+  and masked when listed. Back up that file with the database: without it they
+  cannot be read.
+- This protects a database that is copied or shared, **not** an account that
+  someone else can read, because the key sits beside it.
+- URLs, request bodies and expectations are not encrypted. Exported collections
+  are plain text.
+- History lines that look like they carry credentials are not saved to disk.
+
+Set `NO_COLOR` to turn colors off.
 
 ## Development
 

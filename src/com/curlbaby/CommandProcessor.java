@@ -1,5 +1,6 @@
 package com.curlbaby;
 
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,14 +14,18 @@ class CommandProcessor {
               get|delete <url>          Send a request
               post|put|patch <url>      Send a request with a body (interactive)
               curl [options] <url>      -X -H -d --data-raw --data-binary --data-urlencode
-                                        --json -u -A -e -b -G -I -L
+                                        --json -u -A -e -b -G -I -L -o
             JSON
               json format|compact|validate|edit <json>
             Saved requests
               group create <name> [description] | list | show <id|name>
               group rename <id> <new_name> | delete <id|name>
               api save <group> <name> | list <group> | show <id> | delete <id>
-              run <id>
+              api edit <id>
+              api expect <id> status <code> | contains <text> | clear
+              run <id> [-o <file>]
+              test <group>                    Run a group and check expectations
+              export <group> <file> | import <file> [group]    (Postman v2.1)
             Variables (use as {{name}} in URLs, headers and bodies)
               env [list | use <name>]
               var [list | set <name> <value> | unset <name>]
@@ -78,6 +83,9 @@ class CommandProcessor {
                 case "group" -> saved.group(argument);
                 case "api" -> saved.api(argument);
                 case "run" -> saved.run(argument);
+                case "test" -> saved.test(argument);
+                case "export" -> saved.exportGroup(argument);
+                case "import" -> saved.importCollection(argument);
                 case "env" -> saved.environment(argument);
                 case "var" -> saved.variable(argument);
                 case "set" -> set(argument);
@@ -97,7 +105,7 @@ class CommandProcessor {
             guard(() -> curl(rest));
             return;
         }
-        boolean words = command.equals("group") || command.equals("api");
+        boolean words = List.of("group", "api", "export", "import", "test").contains(command);
         process(command + " " + rest.stream()
                 .map(word -> words ? Tokenizer.quote(word) : word)
                 .collect(Collectors.joining(" ")));
@@ -138,8 +146,10 @@ class CommandProcessor {
 
     private void curl(List<String> args) {
         CurlParser.Command command = CurlParser.parse(args, variables::apply);
-        HttpRequestHandler.Response response = http.execute(command.request(), command.followRedirects());
-        if (response != null && console.isInteractive() && json.isValidJson(response.body())
+        Path output = command.output() == null ? null : Path.of(command.output());
+        HttpRequestHandler.Response response =
+                http.execute(command.request(), command.followRedirects(), output);
+        if (response != null && output == null && console.isInteractive() && json.isValidJson(response.body())
                 && console.confirm("Edit this JSON?")) {
             System.out.println(editor.editJson(json.formatJson(response.body())));
         }

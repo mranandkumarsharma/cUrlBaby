@@ -21,6 +21,8 @@ Interactive HTTP client. Java 17, no build tool; dependencies are vendored jars 
 | `HttpRequestHandler`, `ApiRequest` | Sending, redirects, printing |
 | `CurlParser`, `Tokenizer` | curl-style input |
 | `Variables` | `{{name}}` substitution |
+| `Secrets` | AES-GCM for credential variables and headers |
+| `PostmanFormat`, `Assertion` | Import/export; response expectations |
 | `JsonFormatter`, `SimpleJsonEditor`, `UIManager` | JSON and terminal output |
 
 ## Rules
@@ -33,6 +35,7 @@ Interactive HTTP client. Java 17, no build tool; dependencies are vendored jars 
 - In one-shot mode only response bodies and requested listings go to stdout.
 - Stay compatible with existing `~/curlbaby.db` and `~/.curlbaby_history`.
 - SQL goes through prepared statements.
+- Credentials (`Secrets.isSecret` names) are stored only encrypted and shown masked.
 - Tests must not touch the real home directory. Note that Java ignores `$HOME`;
   use `-Duser.home=<temp dir>` when running the app by hand in a test.
 - Add a test for every behaviour change. Keep `help`, README and `docs/` in step.

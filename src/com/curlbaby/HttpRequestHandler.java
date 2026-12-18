@@ -8,6 +8,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -16,7 +18,26 @@ import java.util.TreeMap;
 
 class HttpRequestHandler {
 
-    record Response(int status, Map<String, List<String>> headers, String body) {
+    record Response(int status, Map<String, List<String>> headers, byte[] bytes) {
+
+        /** The body as text, in the charset the server declared (default UTF-8). */
+        String body() {
+            Charset charset = StandardCharsets.UTF_8;
+            String type = headers.getOrDefault("content-type", List.of("")).get(0);
+            int at = type.toLowerCase().indexOf("charset=");
+            if (at >= 0) {
+                try {
+                    charset = Charset.forName(type.substring(at + 8).split(";")[0].replace("\"", "").trim());
+                } catch (IllegalArgumentException ignored) {
+                    // Unknown charset name: fall back to UTF-8.
+                }
+            }
+            return new String(bytes, charset);
+        }
+
+        boolean truncated() {
+            return bytes.length == MAX_BODY_BYTES;
+        }
     }
 
     private static final int MAX_BODY_BYTES = 10 * 1024 * 1024;
@@ -109,7 +130,7 @@ class HttpRequestHandler {
 
             try (InputStream in = response.body()) {
                 if (!followRedirects || !redirect || hop == MAX_REDIRECTS) {
-                    return new Response(status, response.headers().map(), read(in, response));
+                    return new Response(status, response.headers().map(), in.readNBytes(MAX_BODY_BYTES));
                 }
             }
             URI target = toUri(uri.resolve(location).toString());
@@ -134,24 +155,13 @@ class HttpRequestHandler {
                 && a.getPort() == b.getPort();
     }
 
-    private static String read(InputStream in, HttpResponse<?> response) throws IOException {
-        byte[] bytes = in.readNBytes(MAX_BODY_BYTES);
-        Charset charset = StandardCharsets.UTF_8;
-        String type = response.headers().firstValue("content-type").orElse("");
-        int at = type.toLowerCase().indexOf("charset=");
-        if (at >= 0) {
-            try {
-                charset = Charset.forName(type.substring(at + 8).split(";")[0].replace("\"", "").trim());
-            } catch (IllegalArgumentException ignored) {
-                // Unknown charset name: fall back to UTF-8.
-            }
-        }
-        String text = new String(bytes, charset);
-        return bytes.length == MAX_BODY_BYTES ? text + "\n[truncated at 10 MB]" : text;
-    }
-
     /** Sends and prints a request. Returns null if it could not be completed. */
     Response execute(ApiRequest request, boolean followRedirects) {
+        return execute(request, followRedirects, null);
+    }
+
+    /** With an output file, the body is saved there instead of being printed. */
+    Response execute(ApiRequest request, boolean followRedirects, Path output) {
         // Only the template is printed here, so variable values are not echoed.
         ui.info("Executing: [" + request.method() + "] " + request.url());
         try {
@@ -160,17 +170,24 @@ class HttpRequestHandler {
             Response response = send(resolved, followRedirects);
             long millis = (System.nanoTime() - start) / 1_000_000;
             ui.status(response.status());
-            ui.info("Time: " + millis + " ms");
+            ui.info("Time: " + millis + " ms, size: " + response.bytes().length + " bytes");
             ui.section("📨 Response Headers:");
             response.headers().forEach((name, values) -> {
                 if (!name.startsWith(":")) {
                     ui.notes().println("  " + name + ": " + String.join(", ", values));
                 }
             });
-            ui.section("📄 Response Body:");
-            System.out.println(json.isValidJson(response.body())
-                    ? json.formatJson(response.body())
-                    : response.body());
+            if (output != null) {
+                save(response, output);
+            } else {
+                ui.section("📄 Response Body:");
+                System.out.println(json.isValidJson(response.body())
+                        ? json.formatJson(response.body())
+                        : response.body());
+                if (response.truncated()) {
+                    ui.warning("Body truncated at 10 MB");
+                }
+            }
             return response;
         } catch (IOException e) {
             String reason = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
@@ -180,5 +197,14 @@ class HttpRequestHandler {
             ui.error("Request interrupted");
         }
         return null;
+    }
+
+    private void save(Response response, Path output) throws IOException {
+        if (response.truncated()) {
+            ui.error("Response is larger than 10 MB; not saved");
+            return;
+        }
+        Files.write(output, response.bytes());
+        ui.success("Saved to " + output);
     }
 }

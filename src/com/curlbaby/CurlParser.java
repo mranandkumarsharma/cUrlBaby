@@ -18,10 +18,10 @@ import java.util.function.UnaryOperator;
  */
 final class CurlParser {
 
-    record Command(ApiRequest request, boolean followRedirects) {
+    record Command(ApiRequest request, boolean followRedirects, String output) {
     }
 
-    private static final String SHORT_WITH_VALUE = "XHduAeb";
+    private static final String SHORT_WITH_VALUE = "XHduAebo";
 
     private final List<String> args;
     // Applied to values that are encoded here and so cannot be substituted later.
@@ -30,6 +30,7 @@ final class CurlParser {
     private final List<String> data = new ArrayList<>();
     private String method;
     private String url;
+    private String output;
     private boolean follow;
     private boolean asQuery;
     private boolean head;
@@ -90,6 +91,7 @@ final class CurlParser {
             case "-e", "--referer" -> headers.put("Referer", value(name, attached));
             case "-b", "--cookie" -> headers.put("Cookie", value(name, attached));
             case "--url" -> setUrl(value(name, attached));
+            case "-o", "--output" -> output = value(name, attached);
             case "-L", "--location" -> follow = true;
             case "-G", "--get" -> asQuery = true;
             case "-I", "--head" -> head = true;
@@ -160,6 +162,6 @@ final class CurlParser {
             }
         }
         String verb = method != null ? method : head ? "HEAD" : body != null ? "POST" : "GET";
-        return new Command(new ApiRequest(verb, url, headers, body), follow);
+        return new Command(new ApiRequest(verb, url, headers, body), follow, output);
     }
 }

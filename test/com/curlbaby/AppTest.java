@@ -15,6 +15,7 @@ import java.io.PrintStream;
 import java.io.StringReader;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
@@ -153,6 +154,89 @@ class AppTest {
         assertEquals("true", once("bogus")[1]);
         assertEquals("false", once("group", "create", "My APIs", "for tests")[1]);
         assertTrue(once("group", "list")[0].contains("My APIs - for tests"));
+    }
+
+    @Test
+    void savesResponseBodiesExactly() throws IOException {
+        Path file = dir.resolve("body.txt");
+        String output = run("curl -o '" + file + "' " + base + "/echo\n", false);
+        assertFalse(output.contains("second line"), output);
+        assertEquals("method=GET auth=null x=null body=\nsecond line", Files.readString(file));
+    }
+
+    @Test
+    void testsAGroupAgainstItsExpectations() {
+        run("group create g\n", false);
+        run("api save g ok\nGET\n" + base + "/echo\nn\n\n"
+                + "api save g missing\nGET\n" + base + "/empty\nn\n\n", true);
+        assertTrue(run("test g\n", false).contains("FAIL  missing: status 404"));
+        String output = run("api expect 2 status 404\napi expect 1 contains second line\n"
+                + "api expect 1 status 200\ntest g\n", false);
+        assertTrue(output.contains("2 passed, 0 failed"), output);
+        assertTrue(run("api expect 1 contains nope\ntest g\n", false).contains("FAIL  ok: expected contains nope"));
+        assertTrue(run("api expect 1 bogus x\n", false).contains("Expectation must be"));
+    }
+
+    @Test
+    void editsASavedRequest() {
+        run("group create g\n", false);
+        run("api save g old\nGET\n" + base + "/empty\nn\n\n", true);
+        String output = run("api edit 1\nnew\nput\n" + base + "/echo\ny\ny\nX-Test\n7\nn\ny\nhello\n\nrun 1\n", true);
+        assertTrue(output.contains("method=PUT auth=null x=7 body=hello"), output);
+        output = run("api edit 1\n\n\n\nn\nn\nd\napi show 1\n", true);
+        assertTrue(output.contains("Name: new") && output.contains("Header: X-Test: 7"), output);
+    }
+
+    @Test
+    void secretsAreEncryptedAtRestAndMasked() throws IOException {
+        String output = run("var set api_token TOPSECRET1\ngroup create g\n"
+                + "set timeout 5\n", false);
+        run("api save g s\nGET\n" + base + "/echo\ny\nAuthorization\nTOPSECRET2\nn\n\n", true);
+        String database = Files.readString(dir.resolve("test.db"), StandardCharsets.ISO_8859_1);
+        assertFalse(database.contains("TOPSECRET"), output);
+        output = run("var list\napi show 1\nrun 1\ncurl -H X-Test:{{api_token}} " + base + "/echo\n", false);
+        assertTrue(output.contains("Header: Authorization: ********"), output);
+        assertTrue(output.contains("auth=TOPSECRET2"), output);
+        assertTrue(output.contains("x=TOPSECRET1"), output);
+        Files.write(dir.resolve(".curlbaby.key"), new byte[32]);
+        assertTrue(run("run 1\n", false).contains("Cannot decrypt"));
+    }
+
+    @Test
+    void credentialsAreNotWrittenToHistory() throws IOException {
+        Path history = dir.resolve("history");
+        Files.writeString(history, "help\nvar set api_token abc\ncurl -u a:b x\n"
+                + "curl -H 'Authorization: t' x\nset headers Cookie:1\nvar set base u\n");
+        Console.of(new BufferedReader(new StringReader("")), false, history).saveHistory();
+        assertEquals(java.util.List.of("help", "var set base u"), Files.readAllLines(history));
+    }
+
+    @Test
+    void exportsAndImportsPostmanCollections() throws IOException {
+        Path file = dir.resolve("out.json");
+        run("group create g\n", false);
+        run("api save g one\nPOST\n{{base}}/echo\ny\nX-Test\n1\nn\npayload\nabout\n"
+                + "api expect 1 status 200\nexport g '" + file + "'\n", true);
+        String output = run("export g '" + file + "'\nimport '" + file + "' copy\nvar set base " + base
+                + "\ntest copy\nimport '" + file + "' copy\n", false);
+        assertTrue(output.contains("File already exists"), output);
+        assertTrue(output.contains("PASS  one"), output);
+        assertTrue(output.contains("Group already exists"), output);
+
+        Path postman = dir.resolve("postman.json");
+        Files.writeString(postman, """
+                {"info":{"name":"P"},"item":[{"name":"folder","item":[{"name":"r","request":{
+                  "method":"post","url":{"raw":"%s/echo"},
+                  "header":[{"key":"X-Test","value":"no","disabled":true}],
+                  "auth":{"type":"bearer","bearer":[{"key":"token","value":"T"}]},
+                  "body":{"mode":"urlencoded","urlencoded":[{"key":"a b","value":"c&d"}]}}}]},
+                  {"name":"nourl","request":{}}]}""".formatted(base));
+        output = run("import '" + postman + "'\ngroup show P\nrun 3\n", false);
+        assertTrue(output.contains("Skipped 'nourl'"), output);
+        assertTrue(output.contains("folder / r"), output);
+        assertTrue(output.contains("auth=Bearer T x=null body=a+b=c%26d"), output);
+        Files.writeString(postman, "{}");
+        assertTrue(run("import '" + postman + "'\n", false).contains("Not a Postman collection"));
     }
 
     @Test

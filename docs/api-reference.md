@@ -293,7 +293,7 @@ curl [options] <url>
 ```
 
 Supported: `-X`, `-H`, `-d`/`--data`, `--data-raw`, `--data-binary`, `--data-urlencode`,
-`--json`, `-u`, `-A`, `-e`, `-b` (cookie string), `-G`, `-I`, `-L`. The flags `-s -S -i -v`
+`--json`, `-u`, `-A`, `-e`, `-b` (cookie string), `-G`, `-I`, `-L`, `-o` (save the body). The flags `-s -S -i -v`
 are accepted and have no effect. Any other option is rejected. Redirects are followed
 only with `-L`, and `Authorization`/`Cookie` are dropped when a redirect changes origin.
 
@@ -322,6 +322,24 @@ set headers none
 
 Typing `json` at a body prompt (or using `json edit`) opens `$VISUAL`, `$EDITOR`,
 or otherwise `vi` (Notepad on Windows). Save and quit the editor to continue.
+
+## Editing, Testing and Sharing
+
+```
+api edit <id>                        empty answers keep the current value
+api expect <id> status <code>
+api expect <id> contains <text>
+api expect <id> clear
+test <group>
+run <id> [-o <file>]
+export <group> <file>                will not overwrite
+import <file> [group]                Postman Collection v2.x
+```
+
+Import flattens folders into names such as `folder / request`. Bearer and basic
+authorization become headers. Other authorization types, form-data and file
+bodies, collection variables and scripts are not imported; you are warned about
+the first three.
 
 ## Variables and Environments
 

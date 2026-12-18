@@ -53,7 +53,7 @@ class ParsingTest {
 
     @Test
     void rejectsWhatItCannotHonour() {
-        for (String line : List.of("-k x.test", "-o out x.test", "a.test b.test", "-H", "-H bad x.test", "")) {
+        for (String line : List.of("-k x.test", "a.test b.test", "-H", "-H bad x.test", "")) {
             assertThrows(IllegalArgumentException.class, () -> curl(line), line);
         }
     }
